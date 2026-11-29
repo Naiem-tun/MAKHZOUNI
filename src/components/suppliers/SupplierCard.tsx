@@ -313,7 +313,20 @@ export function SupplierCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setActiveSupplier({ id: s.id!, name: s.name, visitDays: s.visitDays });
+                  if (settings?.taxRadarEnabled !== false) {
+                    window.dispatchEvent(
+                      new CustomEvent('open-supplier-invoice-prompt', {
+                        detail: {
+                          id: s.id!,
+                          name: s.name,
+                          visitDays: s.visitDays,
+                          defaultWithInvoice: s.defaultWithInvoice,
+                        },
+                      }),
+                    );
+                  } else {
+                    setActiveSupplier({ id: s.id!, name: s.name, visitDays: s.visitDays });
+                  }
                 }}
                 className="w-9 h-9 flex items-center justify-center border transition-colors cursor-pointer"
                 style={{

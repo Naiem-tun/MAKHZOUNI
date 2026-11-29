@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useTranslation } from 'react-i18next';
-import { X } from 'lucide-react';
+import { X, FileText, Banknote } from 'lucide-react';
 import { Supplier } from '../../types';
 import { useAppContext } from '../../AppContext';
 import { useFolioTheme } from '../folio/FolioPageChrome';
@@ -26,6 +26,15 @@ export function SupplierTransactionModal({
   const { t } = useTranslation();
   const { settings } = useAppContext();
   const { theme } = useFolioTheme(Boolean(settings?.darkMode), settings?.folioThemeId);
+  const [withInvoice, setWithInvoice] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (isAddTxModalOpen && selectedSupplier) {
+      setWithInvoice(Boolean(selectedSupplier.defaultWithInvoice));
+    }
+  }, [isAddTxModalOpen, selectedSupplier]);
+
+  const taxRadarEnabled = settings?.taxRadarEnabled !== false;
 
   return (
     <AnimatePresence>
@@ -97,7 +106,60 @@ export function SupplierTransactionModal({
               data-protonpass-ignore="true"
               className="flex flex-col"
             >
+              <input type="hidden" name="withInvoice" value={String(withInvoice)} />
               <div className="p-5 space-y-4 text-right">
+                {taxRadarEnabled && (
+                  <div>
+                    <label className="text-xs font-bold mb-1.5 block" style={{ color: theme.textMuted }}>
+                      تصنيف المعاملة (للمراقبة المالية فقط)
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setWithInvoice(true)}
+                        className="py-2.5 px-2.5 border text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                        style={
+                          withInvoice
+                            ? {
+                                backgroundColor: theme.accent,
+                                borderColor: theme.accent,
+                                color: theme.accentText,
+                              }
+                            : {
+                                backgroundColor: theme.surface,
+                                borderColor: theme.border,
+                                color: theme.textMuted,
+                              }
+                        }
+                      >
+                        <FileText size={14} />
+                        <span>بفاتورة رسمية</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setWithInvoice(false)}
+                        className="py-2.5 px-2.5 border text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                        style={
+                          !withInvoice
+                            ? {
+                                backgroundColor: theme.positive,
+                                borderColor: theme.positive,
+                                color: '#FFFFFF',
+                              }
+                            : {
+                                backgroundColor: theme.surface,
+                                borderColor: theme.border,
+                                color: theme.textMuted,
+                              }
+                        }
+                      >
+                        <Banknote size={14} />
+                        <span>بدون فاتورة</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label className="text-xs font-bold mb-1.5 block" style={{ color: theme.textMuted }}>
                     {t('purchase_price')}

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useTranslation } from 'react-i18next';
-import { X, Calendar, Trash2, Archive } from 'lucide-react';
+import { X, Calendar, Trash2, Archive, FileText, Banknote } from 'lucide-react';
 import { Supplier, SupplierTransaction } from '../../types';
 import { safeParseDate, formatCurrency, formatAppDate } from '../../lib/utils';
 import { useFolioTheme } from '../folio/FolioPageChrome';
@@ -14,6 +14,7 @@ interface SupplierHistoryModalProps {
   activeTransactions?: SupplierTransaction[];
   settings: any;
   setDeleteTxConfirmId: (id: string) => void;
+  onToggleInvoiceType?: (tx: SupplierTransaction) => void;
 }
 
 export function SupplierHistoryModal({
@@ -23,7 +24,8 @@ export function SupplierHistoryModal({
   transactions,
   activeTransactions = [],
   settings,
-  setDeleteTxConfirmId
+  setDeleteTxConfirmId,
+  onToggleInvoiceType,
 }: SupplierHistoryModalProps) {
   const { t } = useTranslation();
   const { theme } = useFolioTheme(Boolean(settings?.darkMode), settings?.folioThemeId);
@@ -161,10 +163,13 @@ export function SupplierHistoryModal({
 
               {/* List */}
               <div className="space-y-2.5">
-                {displayedTx.map((tx) => (
+                {displayedTx.map((tx) => {
+                  const isInvoiced = tx.withInvoice === true;
+                  const isCash = tx.withInvoice === false;
+                  return (
                   <div
                     key={tx.id}
-                    className="flex items-center justify-between p-3.5 border"
+                    className="flex items-center justify-between p-3.5 border gap-2"
                     style={{ backgroundColor: theme.surface, borderColor: theme.border }}
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -182,8 +187,27 @@ export function SupplierHistoryModal({
                         <div className="font-mono font-black tabular-nums text-sm" style={{ color: theme.text }}>
                           {formatCurrency(tx.amount, settings.currency, settings.language)}
                         </div>
-                        <div className="text-[10px] capitalize mt-0.5" style={{ color: theme.textMuted }}>
-                          {formatAppDate(safeParseDate(tx.date), settings.language, t, { day: 'numeric', month: 'long', year: 'numeric' })}
+                        <div className="text-[10px] capitalize mt-0.5 flex items-center gap-1.5 flex-wrap" style={{ color: theme.textMuted }}>
+                          <span>
+                            {formatAppDate(safeParseDate(tx.date), settings.language, t, { day: 'numeric', month: 'long', year: 'numeric' })}
+                          </span>
+                          {(tx.amount || 0) !== 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className="font-bold"
+                                style={{
+                                  color: isInvoiced
+                                    ? theme.accent
+                                    : isCash
+                                      ? theme.positive
+                                      : theme.textMuted,
+                                }}
+                              >
+                                {isInvoiced ? 'بفاتورة رسمية' : isCash ? 'بدون فاتورة' : 'غير مصنف'}
+                              </span>
+                            </>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                           {tx.note && (
@@ -213,20 +237,38 @@ export function SupplierHistoryModal({
                         </div>
                       </div>
                     </div>
-                    <button
-                      onClick={() => setDeleteTxConfirmId(tx.id!)}
-                      className="p-2 border transition-colors cursor-pointer shrink-0"
-                      style={{
-                        backgroundColor: `${theme.negative}10`,
-                        borderColor: `${theme.negative}35`,
-                        color: theme.negative
-                      }}
-                      title={t('delete')}
-                    >
-                      <Trash2 size={15} />
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onToggleInvoiceType && (tx.amount || 0) !== 0 && tx.note !== 'غياب' && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleInvoiceType(tx)}
+                          className="p-2 border transition-colors cursor-pointer shrink-0"
+                          style={{
+                            backgroundColor: isInvoiced ? `${theme.accent}14` : theme.surfaceMuted,
+                            borderColor: isInvoiced ? theme.accent : theme.border,
+                            color: isInvoiced ? theme.accent : theme.positive,
+                          }}
+                          title={isInvoiced ? 'تحويل إلى: بدون فاتورة' : 'تحويل إلى: بفاتورة رسمية'}
+                        >
+                          {isInvoiced ? <FileText size={15} /> : <Banknote size={15} />}
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setDeleteTxConfirmId(tx.id!)}
+                        className="p-2 border transition-colors cursor-pointer shrink-0"
+                        style={{
+                          backgroundColor: `${theme.negative}10`,
+                          borderColor: `${theme.negative}35`,
+                          color: theme.negative
+                        }}
+                        title={t('delete')}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
 
                 {/* Empty State */}
                 {displayedTx.length === 0 && (

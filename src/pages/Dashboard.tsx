@@ -18,7 +18,8 @@ import {
   X,
   Wallet,
   Search,
-  ArrowUpLeft
+  ArrowUpLeft,
+  AlertTriangle
 } from 'lucide-react';
 import { cn, formatCurrency, safeDispatchEvent, safeParseDate, formatAppDate, cleanQuantity, formatQuantity, sanitizeProduct } from '../lib/utils';
 import { Product, Transaction, OperationType, Supplier } from '../types';
@@ -32,6 +33,7 @@ import {
 } from '../components/dashboard/DashboardFolioWidgets';
 import { useFolioTheme } from '../components/folio/FolioPageChrome';
 import { calculatePurchaseVariance } from '../lib/purchaseVarianceCalculator';
+import { calculateTaxRadar } from '../lib/taxRadar';
 
 import { useTranslation } from 'react-i18next';
 const Dashboard = memo(() => {
@@ -136,6 +138,10 @@ const Dashboard = memo(() => {
   const purchaseVarianceAnalysis = useMemo(() => {
     return calculatePurchaseVariance(products, allPurchases);
   }, [products, allPurchases]);
+
+  const taxRadarAnalysis = useMemo(() => {
+    return calculateTaxRadar(supplierTransactions, suppliers, settings);
+  }, [supplierTransactions, suppliers, settings]);
 
   const togglePurchaseGroup = (groupKey: string) => {
     setExpandedPurchaseGroups(prev => ({ ...prev, [groupKey]: !prev[groupKey] }));
@@ -561,6 +567,86 @@ const Dashboard = memo(() => {
             </button>
           </div>
         </header>
+
+        {taxRadarAnalysis.enabled && (taxRadarAnalysis.status !== 'safe' || taxRadarAnalysis.monthlyStatus === 'danger') && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('suppliers')}
+            className="w-full border px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-right cursor-pointer transition-colors"
+            style={{
+              backgroundColor: theme.surface,
+              borderColor:
+                taxRadarAnalysis.status === 'danger' || taxRadarAnalysis.monthlyStatus === 'danger'
+                  ? theme.negative
+                  : theme.neutral,
+              color: theme.text,
+            }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <AlertTriangle
+                size={16}
+                style={{
+                  color:
+                    taxRadarAnalysis.status === 'danger' || taxRadarAnalysis.monthlyStatus === 'danger'
+                      ? theme.negative
+                      : theme.neutral,
+                }}
+                className="shrink-0"
+              />
+              <div className="text-xs leading-snug">
+                <span
+                  className="font-black"
+                  style={{
+                    color:
+                      taxRadarAnalysis.status === 'danger' || taxRadarAnalysis.monthlyStatus === 'danger'
+                        ? theme.negative
+                        : theme.neutral,
+                  }}
+                >
+                  {taxRadarAnalysis.status === 'danger'
+                    ? 'تنبيه عاجل: رادار الفواتير الرسمية'
+                    : taxRadarAnalysis.status === 'warning'
+                      ? 'تنبيه رادار الفواتير السنوي'
+                      : `تنبيه: تجاوز الحصة المرنة لشهر ${taxRadarAnalysis.currentMonthLabel}`}
+                </span>
+                <span className="mx-1.5" style={{ color: theme.textMuted }}>·</span>
+                <span style={{ color: theme.textMuted }}>
+                  {taxRadarAnalysis.status !== 'safe' ? (
+                    <>
+                      فواتير {taxRadarAnalysis.year}:{' '}
+                      <strong className="font-mono tabular-nums" style={{ color: theme.text }}>
+                        {formatPrivateValue(taxRadarAnalysis.invoicedTotal)}
+                      </strong>{' '}
+                      (تقدير المبيعات:{' '}
+                      <strong
+                        className="font-mono tabular-nums"
+                        style={{ color: taxRadarAnalysis.status === 'danger' ? theme.negative : theme.neutral }}
+                      >
+                        {formatPrivateValue(taxRadarAnalysis.estimatedTurnover)}
+                      </strong>{' '}
+                      / {taxRadarAnalysis.usagePercent.toFixed(0)}%)
+                    </>
+                  ) : (
+                    <>
+                      فواتير {taxRadarAnalysis.currentMonthLabel}:{' '}
+                      <strong className="font-mono tabular-nums" style={{ color: theme.negative }}>
+                        {formatPrivateValue(taxRadarAnalysis.currentMonthInvoiced)}
+                      </strong>{' '}
+                      من الحصة المرنة{' '}
+                      <strong className="font-mono tabular-nums" style={{ color: theme.text }}>
+                        {formatPrivateValue(taxRadarAnalysis.monthlyFlexibleBudget)}
+                      </strong>
+                    </>
+                  )}
+                </span>
+              </div>
+            </div>
+            <span className="text-[11px] font-bold flex items-center gap-1 shrink-0" style={{ color: theme.accent }}>
+              <span>فتح التفاصيل</span>
+              <ArrowUpLeft size={13} />
+            </span>
+          </button>
+        )}
 
         {/* SECTION 01: MASTER INVENTORY VALUATION HERO (FOLIO BORDERED) */}
         {collapsedSections.s01 ? (

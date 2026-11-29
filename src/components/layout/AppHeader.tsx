@@ -152,11 +152,16 @@ export function AppHeader({
               }
             >
               {activeSupplier ? (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <Square size={14} fill="currentColor" />
                   <span className="text-[11px] font-black leading-none truncate max-w-[110px]">
                     {activeSupplier.name}
                   </span>
+                  {typeof activeSupplier.withInvoice === 'boolean' && (
+                    <span className="hidden sm:inline text-[10px] font-bold opacity-80 whitespace-nowrap">
+                      · {activeSupplier.withInvoice ? 'فاتورة' : 'حر'}
+                    </span>
+                  )}
                 </div>
               ) : (
                 <Play size={15} fill="currentColor" />

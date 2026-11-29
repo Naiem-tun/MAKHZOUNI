@@ -9,7 +9,11 @@
         "language": { "type": "string", "description": "Preferred language (ar/en)", "enum": ["ar", "en"] },
         "darkMode": { "type": "boolean" },
         "email": { "type": "string" },
-        "displayName": { "type": "string" }
+        "displayName": { "type": "string" },
+        "taxRadarEnabled": { "type": "boolean" },
+        "taxAnnualThreshold": { "type": "number" },
+        "taxEstimatedMarginPercent": { "type": "number" },
+        "taxWarningPercent": { "type": "number" }
       },
       "required": ["currency", "language", "darkMode"]
     },
@@ -39,6 +43,7 @@
         "phone": { "type": "string" },
         "typeOfGoods": { "type": "string" },
         "transactionCount": { "type": "number" },
+        "defaultWithInvoice": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "phone"]
@@ -87,6 +92,20 @@
         "date": { "type": "string", "format": "date-time" }
       },
       "required": ["productId", "type", "quantityChange", "date"]
+    },
+    "SupplierTransaction": {
+      "title": "Supplier Transaction",
+      "description": "Financial transaction with a supplier, optionally tagged as invoiced or cash.",
+      "type": "object",
+      "properties": {
+        "supplierId": { "type": "string" },
+        "amount": { "type": "number" },
+        "note": { "type": "string" },
+        "withInvoice": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "date": { "type": "string", "format": "date-time" }
+      },
+      "required": ["supplierId", "amount", "date"]
     }
   },
   "firestore": {
@@ -115,7 +134,7 @@
       "description": "Audit log of all changes"
     },
     "/users/{userId}/supplierTransactions/{id}": {
-      "schema": "object",
+      "schema": "SupplierTransaction",
       "description": "Transactions with suppliers"
     },
     "/users/{userId}/purchases/{id}": {

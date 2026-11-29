@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
-import { collection, addDoc, serverTimestamp, Timestamp, query, where, getDocs, doc, getDoc } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, Timestamp, query, where, getDocs, doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { handleFirestoreError, safeParseDate } from '../lib/utils';
-import { OperationType } from '../types';
+import { safeParseDate, formatCurrency } from '../lib/utils';
+import { SupplierTransaction } from '../types';
 import { syncTracker } from '../lib/syncTracker';
 import { logAudit } from '../lib/auditLogger';
+import { calculateTaxRadar, TaxRadarAnalysis } from '../lib/taxRadar';
 
 export interface MissedVisitDay {
   dayIndex: number;
@@ -28,9 +29,11 @@ export function useSessionManagement(
   const [sessionFinalTotal, setSessionFinalTotal] = useState<string>('');
   const [sessionDifference, setSessionDifference] = useState<string>('');
   const [recordAsExpense, setRecordAsExpense] = useState<boolean>(true);
+  const [withInvoice, setWithInvoice] = useState<boolean>(false);
   const [isSavingSession, setIsSavingSession] = useState(false);
   const [missedVisitDays, setMissedVisitDays] = useState<MissedVisitDay[]>([]);
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
+  const [allSupplierTxs, setAllSupplierTxs] = useState<SupplierTransaction[]>([]);
 
   const todayDate = new Date();
   const todayDayIndex = todayDate.getDay();
@@ -41,8 +44,9 @@ export function useSessionManagement(
       setSessionFinalTotal((activeSupplier.sessionTotal || 0).toFixed(3));
       setSessionDifference('');
       setRecordAsExpense(true);
+      setWithInvoice(Boolean(activeSupplier.withInvoice));
 
-      const fetchMissedVisits = async () => {
+      const fetchSessionContext = async () => {
         try {
           let visitDays: number[] = activeSupplier.visitDays || [];
           
@@ -51,8 +55,16 @@ export function useSessionManagement(
             const suppSnap = await getDoc(suppDocRef);
             if (suppSnap.exists()) {
               visitDays = suppSnap.data().visitDays || [];
+              if (typeof activeSupplier.withInvoice !== 'boolean' && typeof suppSnap.data().defaultWithInvoice === 'boolean') {
+                setWithInvoice(Boolean(suppSnap.data().defaultWithInvoice));
+              }
             }
           }
+
+          const txRef = collection(db, `users/${user.uid}/supplierTransactions`);
+          const allSnap = await getDocs(txRef);
+          const allTxs = allSnap.docs.map(d => ({ id: d.id, ...d.data() } as SupplierTransaction));
+          setAllSupplierTxs(allTxs);
 
           if (!visitDays || visitDays.length === 0) {
             setMissedVisitDays([]);
@@ -64,10 +76,7 @@ export function useSessionManagement(
           const todayStart = new Date(now);
           todayStart.setHours(0, 0, 0, 0);
 
-          const txRef = collection(db, `users/${user.uid}/supplierTransactions`);
-          const q = query(txRef, where('supplierId', '==', activeSupplier.id));
-          const txSnap = await getDocs(q);
-          const txList = txSnap.docs.map(d => d.data());
+          const txList = allTxs.filter(t => t.supplierId === activeSupplier.id);
 
           const trackingStartDate = settings?.lastSuppliersClearDate
             ? safeParseDate(settings.lastSuppliersClearDate)
@@ -116,9 +125,19 @@ export function useSessionManagement(
         }
       };
 
-      fetchMissedVisits();
+      fetchSessionContext();
     }
   }, [isSessionSummaryOpen, activeSupplier, user, settings]);
+
+  const pendingAddition = withInvoice ? (Number(sessionFinalTotal) || 0) : 0;
+  const projectedRadar: TaxRadarAnalysis = calculateTaxRadar(
+    allSupplierTxs,
+    [],
+    settings,
+    pendingAddition,
+    selectedDate.getFullYear(),
+    selectedDate.getMonth(),
+  );
 
   const handleEndSessionConfirm = async () => {
     if (!user || !activeSupplier || isSavingSession) return;
@@ -129,8 +148,8 @@ export function useSessionManagement(
       const supplierId = activeSupplier.id;
       const amount = Number(sessionFinalTotal) || 0;
       const extraTax = Number(sessionDifference) || 0;
+      const isInvoiced = Boolean(withInvoice);
       
-      // ✅ 1. أغلق الـ modal أولاً للحصول على استجابة فورية فائقة السرعة
       setIsSessionSummaryOpen(false);
       
       const saveTimestamp = Timestamp.fromDate(selectedDate);
@@ -143,17 +162,24 @@ export function useSessionManagement(
           amount: amount,
           date: saveTimestamp,
           note: t('session_purchases_total') || 'إجمالي مشتريات الجلسة',
+          withInvoice: isInvoiced,
           archived: false,
           updatedAt: serverTimestamp(),
           createdAt: serverTimestamp(),
-        }).then(docRef => {
-          // Do nothing
+        }).then(() => {
+          // Saved
         })).catch(err => {
            console.error("Error saving session transaction:", err);
         });
       }
 
-      // ✅ 2. ربط مبلغ الأداءات/الضرائب المضاف بقسم المصاريف إذا كان الخيار مفّعلاً (recordAsExpense)
+      // Save supplier's latest invoice mode preference silently
+      if (supplierId) {
+        updateDoc(doc(db, `users/${user.uid}/suppliers/${supplierId}`), {
+          defaultWithInvoice: isInvoiced,
+        }).catch(() => {});
+      }
+
       if (extraTax > 0 && recordAsExpense) {
         const expensesPath = `users/${user.uid}/expenses`;
         const supplierName = activeSupplier.name || t('supplier') || 'مورد';
@@ -172,7 +198,25 @@ export function useSessionManagement(
         });
       }
       
-      if (extraTax > 0 && recordAsExpense) {
+      if (
+        isInvoiced &&
+        amount > 0 &&
+        projectedRadar.enabled &&
+        (projectedRadar.status !== 'safe' || projectedRadar.monthlyStatus !== 'safe')
+      ) {
+        const currency = settings?.currency || 'د.ت';
+        if (projectedRadar.status !== 'safe') {
+          showToast(
+            `تنبيه رادار الفواتير: وصل التقدير السنوي إلى ${formatCurrency(projectedRadar.estimatedTurnover, currency)} (${projectedRadar.usagePercent.toFixed(0)}%)`,
+            projectedRadar.status === 'danger' ? 'error' : 'info'
+          );
+        } else {
+          showToast(
+            `تنبيه شهر ${projectedRadar.currentMonthLabel}: فواتير الشهر ${formatCurrency(projectedRadar.currentMonthInvoiced, currency)} من أصل ${formatCurrency(projectedRadar.monthlyFlexibleBudget, currency)}`,
+            projectedRadar.monthlyStatus === 'danger' ? 'error' : 'info'
+          );
+        }
+      } else if (extraTax > 0 && recordAsExpense) {
         showToast(t('session_saved_with_expense_success') || 'تم حفظ الجلسة وتسجيل الأداءات كمصروف بنجاح ✅', 'success');
       } else {
         showToast(t('session_saved_success') || 'تم حفظ الجلسة بنجاح ✅', 'success');
@@ -193,6 +237,9 @@ export function useSessionManagement(
     setSessionDifference,
     recordAsExpense,
     setRecordAsExpense,
+    withInvoice,
+    setWithInvoice,
+    projectedRadar,
     isSavingSession,
     handleEndSessionConfirm,
     selectedDate,

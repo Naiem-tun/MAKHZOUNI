@@ -54,6 +54,10 @@ export interface UserSettings {
   lastSuppliersClearDate?: any;
   cycleStartDay?: number;
   cycleEndDay?: number;
+  taxRadarEnabled?: boolean;
+  taxAnnualThreshold?: number;
+  taxEstimatedMarginPercent?: number;
+  taxWarningPercent?: number;
 }
 
 export interface CashTransaction {
@@ -102,6 +106,7 @@ export interface Supplier {
   transactionCount: number;
   visitDays?: number[];
   totalPaid?: number;
+  defaultWithInvoice?: boolean;
   updatedAt: any;
 }
 
@@ -111,6 +116,7 @@ export interface SupplierTransaction {
   amount: number;
   date: any;
   note: string;
+  withInvoice?: boolean;
   cycleId?: string;
   cycleName?: string;
   archived?: boolean;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Check, Calendar, AlertCircle } from 'lucide-react';
+import { X, Check, Calendar, AlertCircle, FileText, Banknote, AlertTriangle } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { useAppContext } from '../AppContext';
@@ -27,6 +27,9 @@ export function SessionSummaryModal() {
     setSessionDifference,
     recordAsExpense,
     setRecordAsExpense,
+    withInvoice,
+    setWithInvoice,
+    projectedRadar,
     isSavingSession,
     handleEndSessionConfirm,
     selectedDate,
@@ -51,6 +54,15 @@ export function SessionSummaryModal() {
       month: 'short' 
     });
   };
+
+  const taxRadarEnabled = settings?.taxRadarEnabled !== false;
+  const showProjectedAlert =
+    taxRadarEnabled &&
+    withInvoice &&
+    (Number(sessionFinalTotal) || 0) > 0 &&
+    (projectedRadar.status !== 'safe' || projectedRadar.monthlyStatus !== 'safe');
+  const alertIsDanger =
+    projectedRadar.status === 'danger' || projectedRadar.monthlyStatus === 'danger';
 
   return (
     <AnimatePresence>
@@ -102,6 +114,59 @@ export function SessionSummaryModal() {
             </div>
 
             <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+              {/* Invoice classification toggle */}
+              {taxRadarEnabled && (
+                <div>
+                  <label className="block text-xs font-bold mb-1.5" style={{ color: theme.textMuted }}>
+                    تصنيف المشتريات (للمراقبة المالية فقط)
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setWithInvoice(true)}
+                      className="py-2.5 px-2.5 border text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      style={
+                        withInvoice
+                          ? {
+                              backgroundColor: theme.accent,
+                              borderColor: theme.accent,
+                              color: theme.accentText,
+                            }
+                          : {
+                              backgroundColor: theme.surface,
+                              borderColor: theme.border,
+                              color: theme.textMuted,
+                            }
+                      }
+                    >
+                      <FileText size={14} />
+                      <span>بفاتورة رسمية</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWithInvoice(false)}
+                      className="py-2.5 px-2.5 border text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      style={
+                        !withInvoice
+                          ? {
+                              backgroundColor: theme.positive,
+                              borderColor: theme.positive,
+                              color: '#FFFFFF',
+                            }
+                          : {
+                              backgroundColor: theme.surface,
+                              borderColor: theme.border,
+                              color: theme.textMuted,
+                            }
+                      }
+                    >
+                      <Banknote size={14} />
+                      <span>بدون فاتورة</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Date Selection Section */}
               <div>
                 <div className="flex items-center justify-between mb-2">
@@ -282,6 +347,60 @@ export function SessionSummaryModal() {
                 />
                 <p className="mt-1 text-[11px] text-center" style={{ color: theme.textMuted }}>{t('edit_amount_hint')}</p>
               </div>
+
+              {/* Projected Tax Radar Warning */}
+              {showProjectedAlert && (
+                <div
+                  className="p-3 border space-y-1 text-right"
+                  style={{
+                    backgroundColor: theme.surface,
+                    borderColor: alertIsDanger ? theme.negative : theme.neutral,
+                    color: theme.text,
+                  }}
+                >
+                  <div
+                    className="flex items-center gap-1.5 text-xs font-black"
+                    style={{ color: alertIsDanger ? theme.negative : theme.neutral }}
+                  >
+                    <AlertTriangle size={14} />
+                    <span>
+                      {projectedRadar.status === 'danger'
+                        ? 'تنبيه حرج: اقتراب أو تجاوز العتبة السنوية'
+                        : projectedRadar.status === 'warning'
+                          ? 'تنبيه رادار الفواتير السنوي'
+                          : projectedRadar.monthlyStatus === 'danger'
+                            ? `تنبيه: تجاوز الحصة المرنة لشهر ${projectedRadar.currentMonthLabel}`
+                            : `تنبيه: اقتراب من حصة شهر ${projectedRadar.currentMonthLabel}`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed" style={{ color: theme.textMuted }}>
+                    فواتير {projectedRadar.currentMonthLabel} ستصبح{' '}
+                    <span className="font-mono tabular-nums font-bold" style={{ color: theme.text }}>
+                      {formatCurrency(projectedRadar.currentMonthInvoiced, settings.currency)}
+                    </span>{' '}
+                    من أصل الحصة المرنة{' '}
+                    <span className="font-mono tabular-nums font-bold" style={{ color: theme.text }}>
+                      {formatCurrency(projectedRadar.monthlyFlexibleBudget, settings.currency)}
+                    </span>
+                    {projectedRadar.remainingMonthsAfterCurrent > 0 && (
+                      <>
+                        {' '}· المتاح للأشهر المتبقية:{' '}
+                        <span className="font-mono tabular-nums font-bold" style={{ color: theme.text }}>
+                          {formatCurrency(projectedRadar.nextMonthsSuggestedAverage, settings.currency)}/شهر
+                        </span>
+                      </>
+                    )}
+                    . الإجمالي السنوي المقدّر:{' '}
+                    <span
+                      className="font-mono tabular-nums font-bold"
+                      style={{ color: alertIsDanger ? theme.negative : theme.neutral }}
+                    >
+                      {formatCurrency(projectedRadar.estimatedTurnover, settings.currency)}
+                    </span>{' '}
+                    من {formatCurrency(projectedRadar.annualThreshold, settings.currency)}.
+                  </p>
+                </div>
+              )}
 
               <div className="pt-1 space-y-2">
                 <button

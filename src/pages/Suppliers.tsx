@@ -24,10 +24,12 @@ import { SupplierCyclesModal } from '../components/suppliers/SupplierCyclesModal
 import * as xlsx from 'xlsx';
 import { FolioSmoothTrendCard, useFolioTheme } from '../components/folio/FolioPageChrome';
 import { matchesQuery } from '../components/dashboard/PurchaseVarianceModal';
+import { TaxRadarCard } from '../components/suppliers/TaxRadarCard';
+import { calculateTaxRadar } from '../lib/taxRadar';
 
 export default function Suppliers() {
   const { t } = useTranslation();
-  const { user, showToast, settings, updateSettings, activeSupplier, setActiveSupplier, setIsSessionSummaryOpen } = useAppContext();
+  const { user, showToast, settings, updateSettings, activeSupplier, setActiveSupplier, setIsSessionSummaryOpen, setActiveTab } = useAppContext();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [transactions, setTransactions] = useState<SupplierTransaction[]>([]);
   const [cycles, setCycles] = useState<SupplierCycle[]>([]);
@@ -51,6 +53,7 @@ export default function Suppliers() {
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [isTrackingMode, setIsTrackingMode] = useState(false);
   const [showTrendCurve, setShowTrendCurve] = useState(true);
+  const [radarYear, setRadarYear] = useState<number>(() => new Date().getFullYear());
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const { theme } = useFolioTheme(
@@ -223,6 +226,11 @@ export default function Suppliers() {
 
   const grandTotal = activeTransactions.reduce((acc, t) => acc + (t.amount || 0), 0);
   const activeSuppliersInCycleCount = new Set(activeTransactions.filter(t => t.supplierId && (t.amount || 0) > 0).map(t => t.supplierId)).size;
+
+  const taxRadarAnalysis = React.useMemo(
+    () => calculateTaxRadar(transactions, suppliers, settings, 0, radarYear),
+    [transactions, suppliers, settings, radarYear],
+  );
 
   const filteredSuppliers = suppliersWithTotals.filter((s) => {
     const q = (searchQuery || '').trim();
@@ -633,27 +641,70 @@ export default function Suppliers() {
       finalDate = new Date();
     }
     
+    const withInvoice = formData.get('withInvoice') === 'true';
+
     const data = {
       supplierId: selectedSupplier.id,
       amount,
       date: Timestamp.fromDate(finalDate),
       note: ((formData.get('note') as string) || '').trim(),
+      withInvoice,
       archived: false,
       updatedAt: serverTimestamp(),
       createdAt: serverTimestamp(),
     };
 
     setIsAddTxModalOpen(false);
-    showToast(t('supplier_transaction_added_success'));
+
+    const projected = withInvoice
+      ? calculateTaxRadar(transactions, suppliers, settings, amount, finalDate.getFullYear(), finalDate.getMonth())
+      : null;
+
+    if (projected && projected.enabled && (projected.status !== 'safe' || projected.monthlyStatus !== 'safe')) {
+      if (projected.status !== 'safe') {
+        showToast(
+          `تنبيه رادار الفواتير: التقدير السنوي وصل إلى ${formatCurrency(projected.estimatedTurnover, settings.currency)} (${projected.usagePercent.toFixed(0)}%)`,
+          projected.status === 'danger' ? 'error' : 'info'
+        );
+      } else {
+        showToast(
+          `تنبيه شهر ${projected.currentMonthLabel}: فواتير الشهر ${formatCurrency(projected.currentMonthInvoiced, settings.currency)} من أصل ${formatCurrency(projected.monthlyFlexibleBudget, settings.currency)}`,
+          projected.monthlyStatus === 'danger' ? 'error' : 'info'
+        );
+      }
+    } else {
+      showToast(t('supplier_transaction_added_success'));
+    }
+
     setIsSaving(false); // Enable UI immediately for offline sync
     
     syncTracker.track(addDoc(collection(db, `users/${user.uid}/supplierTransactions`), data)
       .then((docRef) => {
-        logAudit('create', 'purchase', docRef.id, selectedSupplier.name, `تسجيل فاتورة مورد بقيمة: ${roundMoney(amount)}`);
+        logAudit('create', 'purchase', docRef.id, selectedSupplier.name, `تسجيل فاتورة مورد بقيمة: ${roundMoney(amount)} (${withInvoice ? 'بفاتورة رسمية' : 'بدون فاتورة'})`);
       })
       .catch(err => {
         handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/supplierTransactions`);
       }));
+
+    if (selectedSupplier.id) {
+      updateDoc(doc(db, `users/${user.uid}/suppliers/${selectedSupplier.id}`), {
+        defaultWithInvoice: withInvoice,
+      }).catch(() => {});
+    }
+  };
+
+  const handleToggleTransactionInvoiceType = async (tx: SupplierTransaction) => {
+    if (!user || !tx.id) return;
+    const nextValue = !(tx.withInvoice === true);
+    try {
+      await updateDoc(doc(db, `users/${user.uid}/supplierTransactions`, tx.id), {
+        withInvoice: nextValue,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(nextValue ? 'تم تصنيف العملية: بفاتورة رسمية' : 'تم تصنيف العملية: بدون فاتورة', 'info');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/supplierTransactions/${tx.id}`);
+    }
   };
 
   const [deleteTxConfirmId, setDeleteTxConfirmId] = useState<string | null>(null);
@@ -907,6 +958,18 @@ export default function Suppliers() {
           theme={theme}
         />
 
+        <TaxRadarCard
+          analysis={taxRadarAnalysis}
+          selectedYear={radarYear}
+          onSelectYear={setRadarYear}
+          currency={settings.currency}
+          language={language}
+          showFinancials={showFinancials}
+          theme={theme}
+          onOpenSettings={() => setActiveTab('settings')}
+          sectionIndex="00"
+        />
+
         {/* SECTION 01: CYCLE SUMMARY STRIP */}
         {(settings.showFloatingTotals ?? true) && (
           <section
@@ -1120,6 +1183,7 @@ export default function Suppliers() {
         activeTransactions={activeTransactions}
         settings={settings}
         setDeleteTxConfirmId={setDeleteTxConfirmId}
+        onToggleInvoiceType={handleToggleTransactionInvoiceType}
       />
       <SupplierConfirmModals
         deleteConfirmId={deleteConfirmId}

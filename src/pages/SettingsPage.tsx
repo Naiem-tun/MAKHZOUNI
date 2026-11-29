@@ -1363,6 +1363,128 @@ export default function SettingsPage() {
               })}
             </div>
           </div>
+
+          {/* Tax Threshold Radar Settings */}
+          <div className="p-4 space-y-3.5" style={{ borderColor: theme.border }}>
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3.5">
+                <div
+                  className="h-10 w-10 border flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: theme.surfaceMuted,
+                    borderColor: theme.border,
+                    color: (settings.taxRadarEnabled ?? true) ? theme.accent : theme.textMuted,
+                  }}
+                >
+                  <ShieldCheck size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black" style={{ color: theme.text }}>
+                    رادار المراقبة المالية (النظام التقديري)
+                  </h3>
+                  <p className="text-[11px] mt-0.5" style={{ color: theme.textMuted }}>
+                    تصنيف مشتريات الموردين (بفاتورة / بدون فاتورة) والتنبيه عند الاقتراب من السقف السنوي
+                  </p>
+                </div>
+              </div>
+              {renderSwitch(Boolean(settings.taxRadarEnabled ?? true), () =>
+                updateSettings({
+                  taxRadarEnabled: !(settings.taxRadarEnabled ?? true),
+                }),
+              )}
+            </div>
+
+            {(settings.taxRadarEnabled ?? true) && (
+              <div className="pt-3 border-t space-y-3" style={{ borderColor: theme.border }}>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold block" style={{ color: theme.textMuted }}>
+                      العتبة السنوية ({settings.currency || 'د.ت'})
+                    </label>
+                    <input
+                      type="number"
+                      min="1000"
+                      step="1000"
+                      value={settings.taxAnnualThreshold ?? 100000}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (!isNaN(val) && val > 0) {
+                          updateSettings({ taxAnnualThreshold: val });
+                        }
+                      }}
+                      className="w-full h-10 px-3 border text-xs font-mono font-black text-center outline-none tabular-nums"
+                      style={{
+                        backgroundColor: theme.bg,
+                        borderColor: theme.border,
+                        color: theme.text,
+                      }}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold block" style={{ color: theme.textMuted }}>
+                      هامش الربح التقديري (%)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="200"
+                      step="1"
+                      value={settings.taxEstimatedMarginPercent ?? 25}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (!isNaN(val) && val >= 0 && val <= 200) {
+                          updateSettings({ taxEstimatedMarginPercent: val });
+                        }
+                      }}
+                      className="w-full h-10 px-3 border text-xs font-mono font-black text-center outline-none tabular-nums"
+                      style={{
+                        backgroundColor: theme.bg,
+                        borderColor: theme.border,
+                        color: theme.text,
+                      }}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold block" style={{ color: theme.textMuted }}>
+                      نسبة التنبيه المبكر (%)
+                    </label>
+                    <input
+                      type="number"
+                      min="50"
+                      max="98"
+                      step="1"
+                      value={settings.taxWarningPercent ?? 75}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (!isNaN(val) && val >= 50 && val <= 98) {
+                          updateSettings({ taxWarningPercent: val });
+                        }
+                      }}
+                      className="w-full h-10 px-3 border text-xs font-mono font-black text-center outline-none tabular-nums"
+                      style={{
+                        backgroundColor: theme.bg,
+                        borderColor: theme.border,
+                        color: theme.text,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <p className="text-[11px] font-mono tabular-nums" style={{ color: theme.textMuted }}>
+                  السقف الآمن للمشتريات بالفاتورة حالياً:{' '}
+                  <strong style={{ color: theme.accent }}>
+                    {Math.round(
+                      (Number(settings.taxAnnualThreshold ?? 100000) || 100000) /
+                        (1 + (Number(settings.taxEstimatedMarginPercent ?? 25) || 0) / 100),
+                    ).toLocaleString('en-US')}{' '}
+                    {settings.currency || 'د.ت'}
+                  </strong>
+                </p>
+              </div>
+            )}
+          </div>
         </section>
 
         {/* 05: RECEIPT CUSTOMIZATION */}
