@@ -217,9 +217,9 @@ export function useSessionManagement(
           );
         }
       } else if (extraTax > 0 && recordAsExpense) {
-        showToast(t('session_saved_with_expense_success') || 'تم حفظ الجلسة وتسجيل الأداءات كمصروف بنجاح ✅', 'success');
+        showToast(t('session_saved_with_expense_success') || 'تم حفظ الجلسة وتسجيل الأداءات كمصروف بنجاح', 'success');
       } else {
-        showToast(t('session_saved_success') || 'تم حفظ الجلسة بنجاح ✅', 'success');
+        showToast(t('session_saved_success') || 'تم حفظ الجلسة بنجاح', 'success');
       }
       setActiveSupplier(null);
     } catch (err: any) {

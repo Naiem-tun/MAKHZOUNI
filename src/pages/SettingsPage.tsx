@@ -3,11 +3,11 @@ import { useTranslation } from 'react-i18next';
 import { useAppContext } from '../AppContext';
 import { motion, AnimatePresence } from 'motion/react';
 import {
-  Moon,
   BookOpen,
   Database,
   LayoutList,
   ChevronLeft,
+  ChevronDown,
   Upload,
   AlertCircle,
   CheckCircle2,
@@ -48,7 +48,6 @@ export default function SettingsPage() {
   const {
     settings,
     updateSettings,
-    toggleDarkMode,
     user,
     setIsCatalogMode,
     lockApp,
@@ -60,6 +59,7 @@ export default function SettingsPage() {
   );
 
   const [activeView, setActiveView] = useState<View>('main');
+  const [isThemePickerOpen, setIsThemePickerOpen] = useState(false);
   const [isPinModalOpen, setIsPinModalOpen] = useState(false);
   const [pinModalMode, setPinModalMode] = useState<'setup' | 'change' | 'disable'>('setup');
 
@@ -641,135 +641,151 @@ export default function SettingsPage() {
             </span>
           </div>
 
-          {/* Dark Mode Toggle */}
-          <div
-            className="flex items-center justify-between p-4"
-            style={{ borderColor: theme.border }}
-          >
-            <div className="flex items-center gap-3.5">
-              <div
-                className="h-10 w-10 border flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: theme.surfaceMuted,
-                  borderColor: theme.border,
-                  color: theme.accent,
-                }}
-              >
-                <Moon size={18} />
+          {/* Unified Folio Theme Switcher (Collapsible) */}
+          <div style={{ borderColor: theme.border }}>
+            <button
+              type="button"
+              onClick={() => setIsThemePickerOpen((prev) => !prev)}
+              aria-expanded={isThemePickerOpen}
+              className="w-full flex items-center justify-between gap-3 p-4 text-right transition-colors cursor-pointer"
+              style={{
+                backgroundColor: isThemePickerOpen ? theme.bg : theme.surface,
+              }}
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div
+                  className="h-10 w-10 border flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: theme.surfaceMuted,
+                    borderColor: theme.border,
+                    color: theme.accent,
+                  }}
+                >
+                  <Palette size={18} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-black" style={{ color: theme.text }}>
+                    مظهر التطبيق الموحد (Theme)
+                  </h3>
+                  <p className="text-[11px] mt-0.5 truncate" style={{ color: theme.textMuted }}>
+                    المظهر الحالي: <span className="font-bold" style={{ color: theme.accent }}>{theme.name}</span>
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className="text-sm font-black" style={{ color: theme.text }}>
-                  {t('dark_mode')}
-                </h3>
-                <p className="text-[11px] mt-0.5" style={{ color: theme.textMuted }}>
-                  {t('change_app_appearance')}
-                </p>
-              </div>
-            </div>
-            {renderSwitch(Boolean(settings.darkMode), toggleDarkMode)}
-          </div>
 
-          {/* Unified Folio Theme Switcher (Single source of truth for entire app) */}
-          <div
-            className="p-4 sm:p-5 space-y-3.5"
-            style={{ backgroundColor: theme.bg, borderColor: theme.border }}
-          >
-            <div className="flex items-center gap-3">
-              <div
-                className="h-10 w-10 border flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: theme.surface,
-                  borderColor: theme.border,
-                  color: theme.accent,
-                }}
-              >
-                <Palette size={18} />
+              <div className="flex items-center gap-2.5 shrink-0">
+                <div className="hidden sm:flex items-center gap-1">
+                  <span
+                    className="w-3.5 h-3 border"
+                    style={{ backgroundColor: theme.bg, borderColor: theme.border }}
+                  />
+                  <span
+                    className="w-3.5 h-3 border"
+                    style={{ backgroundColor: theme.surface, borderColor: theme.border }}
+                  />
+                  <span className="w-3.5 h-3" style={{ backgroundColor: theme.accent }} />
+                  <span
+                    className="w-3.5 h-3"
+                    style={{ backgroundColor: theme.series[1] || theme.positive }}
+                  />
+                </div>
+                <ChevronDown
+                  size={18}
+                  className="transition-transform duration-200"
+                  style={{
+                    color: theme.textMuted,
+                    transform: isThemePickerOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                  }}
+                />
               </div>
-              <div>
-                <h3 className="text-sm font-black" style={{ color: theme.text }}>
-                  مظهر التطبيق الموحد (Theme)
-                </h3>
-                <p className="text-[11px] mt-0.5" style={{ color: theme.textMuted }}>
+            </button>
+
+            {isThemePickerOpen && (
+              <div
+                className="p-4 sm:p-5 pt-2 border-t space-y-3"
+                style={{ backgroundColor: theme.bg, borderColor: theme.border }}
+              >
+                <p className="text-[11px]" style={{ color: theme.textMuted }}>
                   اختر السمة التصميمية الموحدة التي تُطبَّق فورياً على جميع صفحات المتجر والجداول والرسومات
                 </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {FOLIO_THEMES.map((item) => {
+                    const isSelected = theme.id === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setGlobalFolioTheme(item.id);
+                          updateSettings({
+                            folioThemeId: item.id,
+                            darkMode: false,
+                          });
+                          showToast(`تم تطبيق المظهر: ${item.name}`, 'info');
+                        }}
+                        className="p-3 border text-right transition-colors cursor-pointer flex flex-col gap-2.5"
+                        style={{
+                          backgroundColor: isSelected ? theme.surface : item.surface,
+                          borderColor: isSelected ? theme.accent : item.border,
+                          color: item.text,
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-xs font-black truncate"
+                            style={{ color: item.text }}
+                          >
+                            {item.name}
+                          </span>
+                          {isSelected && (
+                            <span
+                              className="w-5 h-5 flex items-center justify-center shrink-0"
+                              style={{
+                                backgroundColor: theme.accent,
+                                color: theme.surface,
+                              }}
+                            >
+                              <Check size={12} strokeWidth={3} />
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-[10px] font-bold"
+                            style={{ color: item.textMuted }}
+                          >
+                            وضع نهاري
+                          </span>
+                          <div className="flex items-center gap-1">
+                            <span
+                              className="w-4 h-3 border"
+                              style={{ backgroundColor: item.bg, borderColor: item.border }}
+                            />
+                            <span
+                              className="w-4 h-3 border"
+                              style={{
+                                backgroundColor: item.surface,
+                                borderColor: item.border,
+                              }}
+                            />
+                            <span
+                              className="w-4 h-3"
+                              style={{ backgroundColor: item.accent }}
+                            />
+                            <span
+                              className="w-4 h-3"
+                              style={{ backgroundColor: item.series[1] || item.positive }}
+                            />
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {FOLIO_THEMES.map((item) => {
-                const isSelected = theme.id === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setGlobalFolioTheme(item.id);
-                      updateSettings({
-                        folioThemeId: item.id,
-                        darkMode: item.isDark,
-                      });
-                      showToast(`تم تطبيق المظهر: ${item.name}`, 'info');
-                    }}
-                    className="p-3 border text-right transition-colors cursor-pointer flex flex-col gap-2.5"
-                    style={{
-                      backgroundColor: isSelected ? theme.surface : item.surface,
-                      borderColor: isSelected ? theme.accent : item.border,
-                      color: item.text,
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className="text-xs font-black truncate"
-                        style={{ color: item.text }}
-                      >
-                        {item.name}
-                      </span>
-                      {isSelected && (
-                        <span
-                          className="w-5 h-5 flex items-center justify-center shrink-0"
-                          style={{
-                            backgroundColor: theme.accent,
-                            color: theme.surface,
-                          }}
-                        >
-                          <Check size={12} strokeWidth={3} />
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className="text-[10px] font-bold"
-                        style={{ color: item.textMuted }}
-                      >
-                        {item.isDark ? 'وضع ليلي' : 'وضع نهاري'}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <span
-                          className="w-4 h-3 border"
-                          style={{ backgroundColor: item.bg, borderColor: item.border }}
-                        />
-                        <span
-                          className="w-4 h-3 border"
-                          style={{
-                            backgroundColor: item.surface,
-                            borderColor: item.border,
-                          }}
-                        />
-                        <span
-                          className="w-4 h-3"
-                          style={{ backgroundColor: item.accent }}
-                        />
-                        <span
-                          className="w-4 h-3"
-                          style={{ backgroundColor: item.series[1] || item.positive }}
-                        />
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+            )}
           </div>
 
           {/* Sync Images Toggle */}

@@ -19,7 +19,7 @@ export const setGlobalFolioTheme = (id: string) => {
 };
 
 export const resolveFolioTheme = (
-  darkMode: boolean,
+  _darkMode: boolean,
   preferredId?: string,
 ): FolioTheme => {
   if (preferredId) {
@@ -33,11 +33,7 @@ export const resolveFolioTheme = (
       if (match) return match;
     }
   } catch {}
-  return (
-    FOLIO_THEMES.find(
-      (t) => t.id === (darkMode ? 'folio-night' : 'folio-editorial'),
-    ) || FOLIO_THEMES[0]
-  );
+  return FOLIO_THEMES.find((t) => t.id === 'folio-editorial') || FOLIO_THEMES[0];
 };
 
 export function useFolioTheme(darkMode: boolean, preferredId?: string) {
@@ -49,7 +45,7 @@ export function useFolioTheme(darkMode: boolean, preferredId?: string) {
       const saved = localStorage.getItem(FOLIO_THEME_STORAGE_KEY);
       if (saved && FOLIO_THEMES.some((item) => item.id === saved)) return saved;
     } catch {}
-    return darkMode ? 'folio-night' : 'folio-editorial';
+    return 'folio-editorial';
   });
 
   useEffect(() => {

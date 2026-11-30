@@ -120,7 +120,6 @@ function AppContent() {
     isOffline,
     isDataLoaded,
     settings,
-    toggleDarkMode,
     setLanguage,
     updateSettings,
     activeSupplier,

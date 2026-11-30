@@ -72,15 +72,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const saved = localStorage.getItem('user_settings');
     if (saved) {
       const parsed = JSON.parse(saved);
-      // Apply dark mode and language immediately
-      if (parsed.darkMode) document.documentElement.classList.add('dark');
+      // Ensure light mode is always active
+      document.documentElement.classList.remove('dark');
+      parsed.darkMode = false;
       if (parsed.language) i18n.changeLanguage(parsed.language);
       const normalizedTheme = normalizeTheme(parsed.colorTheme);
       parsed.colorTheme = normalizedTheme;
       document.documentElement.setAttribute('data-theme', normalizedTheme);
-      if (parsed.folioThemeId) {
-        try { localStorage.setItem('folio_theme_id', parsed.folioThemeId); } catch {}
-      }
+      const validFolioId = FOLIO_THEMES.some((t) => t.id === parsed.folioThemeId)
+        ? parsed.folioThemeId
+        : 'folio-editorial';
+      parsed.folioThemeId = validFolioId;
+      try { localStorage.setItem('folio_theme_id', validFolioId); } catch {}
       return parsed;
     }
     document.documentElement.setAttribute('data-theme', 'navy');
@@ -232,17 +235,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           data.colorTheme = normalizeTheme(data.colorTheme);
           document.documentElement.setAttribute('data-theme', data.colorTheme);
         }
-        if (data.folioThemeId && FOLIO_THEMES.some((t) => t.id === data.folioThemeId)) {
-          setGlobalFolioTheme(data.folioThemeId);
-        }
+        const validFolioId =
+          data.folioThemeId && FOLIO_THEMES.some((t) => t.id === data.folioThemeId)
+            ? data.folioThemeId
+            : 'folio-editorial';
+        data.folioThemeId = validFolioId;
+        data.darkMode = false;
+        setGlobalFolioTheme(validFolioId);
         setSettings(data);
         localStorage.setItem('user_settings', JSON.stringify(data));
         i18n.changeLanguage(data.language);
-        if (data.darkMode) {
-          document.documentElement.classList.add('dark');
-        } else {
-          document.documentElement.classList.remove('dark');
-        }
+        document.documentElement.classList.remove('dark');
         if (data.appPinEnabled && data.appPin && data.appPin.length === 4) {
           if (!hasUnlockedInSessionRef.current) {
             setIsAppLocked(true);
@@ -311,20 +314,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const toggleDarkMode = () => {
-    const nextMode = !settings.darkMode;
     const currentFolio = FOLIO_THEMES.find(
       (t) => t.id === (settings.folioThemeId || localStorage.getItem('folio_theme_id')),
     );
-    const nextFolioId = nextMode
-      ? currentFolio?.isDark
-        ? currentFolio.id
-        : 'folio-night'
-      : currentFolio && !currentFolio.isDark
-        ? currentFolio.id
-        : 'folio-editorial';
+    const nextFolioId = currentFolio ? currentFolio.id : 'folio-editorial';
     setGlobalFolioTheme(nextFolioId);
-    updateSettings({ darkMode: nextMode, folioThemeId: nextFolioId });
-    showToast(nextMode ? i18n.t('night_mode_on') : i18n.t('day_mode_on'), 'info');
+    updateSettings({ darkMode: false, folioThemeId: nextFolioId });
   };
 
   const setLanguage = (lang: 'ar' | 'en') => {
