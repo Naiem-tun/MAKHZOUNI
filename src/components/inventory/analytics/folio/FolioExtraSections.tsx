@@ -17,8 +17,10 @@ import {
 import { UserSettings } from '../../../../types';
 import { FolioSectionShell } from './FolioPrimitives';
 import { FolioTheme } from './folioTypes';
+import { FolioCapitalTurnoverSection } from './FolioCapitalTurnoverSection';
 import {
   AnalyzedItem,
+  CapitalTurnoverMetrics,
   CycleHighlights,
   DayPurchasesGroup,
   MacroStrategicDiagnostic,
@@ -49,6 +51,7 @@ interface FolioDiagnosticViewProps {
   timeHorizon: TimeHorizon;
   storeHealthDiagnostic: StoreHealthDiagnostic | null;
   macroStrategicDiagnostic: MacroStrategicDiagnostic | null;
+  capitalTurnover: CapitalTurnoverMetrics | null;
   cycleHighlights: CycleHighlights | null;
   marketDebtsStats: MarketDebtsStats;
   paretoProfitAnalysis: ParetoAnalysis;
@@ -64,6 +67,7 @@ export const FolioDiagnosticView: React.FC<FolioDiagnosticViewProps> = ({
   timeHorizon,
   storeHealthDiagnostic,
   macroStrategicDiagnostic,
+  capitalTurnover,
   cycleHighlights,
   marketDebtsStats,
   paretoProfitAnalysis,
@@ -281,10 +285,18 @@ export const FolioDiagnosticView: React.FC<FolioDiagnosticViewProps> = ({
         )}
       </FolioSectionShell>
 
-      {/* Section B: Pareto 80/20 + Margin Squeeze Radar */}
+      {/* Section B: Capital Turnover & Liquidity Resilience */}
+      <FolioCapitalTurnoverSection
+        turnover={capitalTurnover}
+        theme={theme}
+        settings={settings}
+        indexNumber="02"
+      />
+
+      {/* Section C: Pareto 80/20 + Margin Squeeze Radar */}
       <FolioSectionShell
         id="folio-diag-pareto"
-        indexNumber="02"
+        indexNumber="03"
         kicker="الربحية وحماية الهوامش"
         title="قاعدة 80/20 للأرباح الذهبية ورادار تآكل الأسعار"
         leadLeft="تحدد قاعدة 80/20 النخبة الصغيرة من الأصناف التي تصنع السواد الأعظم من أرباحك، حتى تضمن عدم نفادها أبداً من الرفوف."
@@ -443,10 +455,10 @@ export const FolioDiagnosticView: React.FC<FolioDiagnosticViewProps> = ({
         </div>
       </FolioSectionShell>
 
-      {/* Section C: Cycle Highlights & Market Debts */}
+      {/* Section D: Cycle Highlights & Market Debts */}
       <FolioSectionShell
         id="folio-diag-debts"
-        indexNumber="03"
+        indexNumber="04"
         kicker="الديون وأبرز النجوم"
         title="موقف الديون في السوق وأبرز الأصناف المؤثرة"
         leadLeft="مقارنة سريعة بين السيولة المستحقة لك عند الزبائن والالتزامات المستحقة للموردين، لتقييم صافي الموقف المالي الخارجي."

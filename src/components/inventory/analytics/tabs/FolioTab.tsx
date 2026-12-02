@@ -24,6 +24,7 @@ import {
   SummaryMetrics,
   SupplierPerformanceData,
   TimeHorizon,
+  CapitalTurnoverMetrics,
 } from '../types';
 import { FolioChartsPart1 } from '../folio/FolioChartsPart1';
 import { FolioChartsPart2 } from '../folio/FolioChartsPart2';
@@ -35,6 +36,7 @@ import {
   FolioSuppliersView,
   FolioVelocityView,
 } from '../folio/FolioExtraSections';
+import { FolioTurnoverStrip } from '../folio/FolioCapitalTurnoverSection';
 import { FOLIO_THEMES } from '../folio/folioThemes';
 import {
   FolioSourceMode,
@@ -80,6 +82,7 @@ interface FolioTabProps {
   setUrgentFilter: (f: 'all' | 'critical' | 'warning') => void;
   dailyPurchases: DayPurchasesGroup[];
   supplierPerformanceData: SupplierPerformanceData;
+  capitalTurnover: CapitalTurnoverMetrics | null;
   onOpenParetoModal: () => void;
   onOpenMarginModal: () => void;
   onOpenCycleExplainer: () => void;
@@ -114,8 +117,8 @@ const SIDE_VIEWS: {
   {
     id: 'diagnostic',
     num: '02',
-    title: 'التشخيص، 80/20 وتآكل الأرباح',
-    subtitle: 'صحة المتجر، باريتو، وديون السوق',
+    title: 'التشخيص، دوران المال و80/20',
+    subtitle: 'صحة المتجر، معدل دوران رأس المال، وباريتو',
   },
   {
     id: 'velocity',
@@ -174,6 +177,7 @@ export const FolioTab: React.FC<FolioTabProps> = ({
   setUrgentFilter,
   dailyPurchases,
   supplierPerformanceData,
+  capitalTurnover,
   onOpenParetoModal,
   onOpenMarginModal,
   onOpenCycleExplainer,
@@ -240,6 +244,16 @@ export const FolioTab: React.FC<FolioTabProps> = ({
     setSideView(view);
     setIsSidePanelOpen(false);
     containerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const openTurnoverDetails = () => {
+    setSideView('diagnostic');
+    setIsSidePanelOpen(false);
+    setTimeout(() => {
+      document
+        .getElementById('folio-diag-turnover')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
   const activeViewMeta =
@@ -697,6 +711,13 @@ export const FolioTab: React.FC<FolioTabProps> = ({
               </div>
             </div>
 
+            <FolioTurnoverStrip
+              turnover={capitalTurnover}
+              theme={activeTheme}
+              settings={settings}
+              onOpenDetails={openTurnoverDetails}
+            />
+
             <FolioChartsPart1
               data={folioData}
               theme={activeTheme}
@@ -717,6 +738,7 @@ export const FolioTab: React.FC<FolioTabProps> = ({
             timeHorizon={timeHorizon}
             storeHealthDiagnostic={storeHealthDiagnostic}
             macroStrategicDiagnostic={macroStrategicDiagnostic}
+            capitalTurnover={capitalTurnover}
             cycleHighlights={cycleHighlights}
             marketDebtsStats={marketDebtsStats}
             paretoProfitAnalysis={paretoProfitAnalysis}

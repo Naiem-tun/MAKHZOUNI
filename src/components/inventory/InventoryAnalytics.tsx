@@ -44,6 +44,7 @@ export const InventoryAnalytics: React.FC<InventoryAnalyticsProps> = ({
     dailyPurchases,
     supplierPerformanceData,
     multiInventoryTrends,
+    capitalTurnover,
   } = useInventoryAnalyticsData({
     inventoryReports,
     products,
@@ -93,6 +94,7 @@ export const InventoryAnalytics: React.FC<InventoryAnalyticsProps> = ({
         setUrgentFilter={setUrgentFilter}
         dailyPurchases={dailyPurchases}
         supplierPerformanceData={supplierPerformanceData}
+        capitalTurnover={capitalTurnover}
         onOpenParetoModal={() => setShowParetoModal(true)}
         onOpenMarginModal={() => setShowMarginSqueezeModal(true)}
         onOpenCycleExplainer={() => setShowCycleExplainer(true)}

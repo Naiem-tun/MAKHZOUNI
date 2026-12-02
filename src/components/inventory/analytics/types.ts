@@ -299,3 +299,56 @@ export interface MultiInventoryTrendItem {
   expenses: number;
   isPeak: boolean;
 }
+
+export interface CapitalTurnoverHistoryPoint {
+  id: string | number;
+  label: string;
+  fullDate: string;
+  elapsedDays: number;
+  isEstimatedDays: boolean;
+  cogs: number;
+  avgInventoryCapital: number;
+  cycleTurnover: number;
+  annualTurnover: number;
+  daysPerCycle: number;
+  netProfit: number;
+  expenses: number;
+}
+
+export interface CategoryTurnoverRow {
+  category: string;
+  remainingValue: number;
+  cogs: number;
+  profit: number;
+  annualTurnover: number;
+  daysPerCycle: number;
+  annualReturnPct: number;
+}
+
+export interface CapitalTurnoverMetrics {
+  scopeLabel: string;
+  elapsedDays: number;
+  isEstimatedDays: boolean;
+  cogs: number;
+  revenue: number;
+  grossProfit: number;
+  expenses: number;
+  netProfit: number;
+  curStockValue: number;
+  prevStockValue: number | null;
+  avgInventoryCapital: number;
+  cycleTurnover: number;
+  annualTurnover: number;
+  daysPerCycle: number;
+  annualReturnOnCapitalPct: number;
+  expenseCoverageMultiple: number | null;
+  deadStockCapital: number;
+  activeWorkingCapital: number;
+  frozenCapitalPct: number;
+  status: 'fast' | 'healthy' | 'slow';
+  statusLabel: string;
+  statusSummary: string;
+  history: CapitalTurnoverHistoryPoint[];
+  categoryTurnovers: CategoryTurnoverRow[];
+}
+

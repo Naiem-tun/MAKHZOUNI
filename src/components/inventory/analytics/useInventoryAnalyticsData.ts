@@ -26,7 +26,10 @@ import {
   SupplierPerformanceData,
   CalculatedSupplier,
   SupplierPerformanceItem,
-  MultiInventoryTrendItem
+  MultiInventoryTrendItem,
+  CapitalTurnoverMetrics,
+  CapitalTurnoverHistoryPoint,
+  CategoryTurnoverRow
 } from './types';
 
 interface UseInventoryAnalyticsDataParams extends InventoryAnalyticsProps {
@@ -1499,6 +1502,199 @@ export function useInventoryAnalyticsData({
     });
   }, [sortedReports, periodReports, timeHorizon, macroStrategicDiagnostic, t]);
 
+  // Capital Turnover Rate & Liquidity Resilience Analysis
+  const capitalTurnover = useMemo((): CapitalTurnoverMetrics | null => {
+    if (!currentReport || sortedReports.length === 0) return null;
+
+    const chronoAll = [...sortedReports].reverse();
+    const history: CapitalTurnoverHistoryPoint[] = chronoAll.map((rep, idx) => {
+      const prev = idx > 0 ? chronoAll[idx - 1] : null;
+      const repDate = safeParseDate(rep.date);
+      const label = formatAppDate(repDate, 'ar', t, { day: 'numeric', month: 'short' });
+      const fullDate = formatAppDate(repDate, 'ar', t, { day: 'numeric', month: 'short', year: 'numeric' });
+
+      const repDays = prev
+        ? Math.max(1, Math.round(Math.abs(repDate.getTime() - safeParseDate(prev.date).getTime()) / (1000 * 60 * 60 * 24)))
+        : 14;
+      const isEst = !prev;
+
+      const repRev = roundMoney(Number(rep.totalRevenue || 0));
+      const repProf = roundMoney(Number(rep.totalProfit || 0));
+      const repCogs = roundMoney(Math.max(0, repRev - repProf));
+      const repExp = roundMoney(Number(rep.totalExpenses || 0));
+      const repNet = roundMoney(Number(rep.netProfit ?? (repProf - repExp)));
+      const repStock = roundMoney(Number(rep.totalRemainingValue || 0));
+      const prevStock = prev ? roundMoney(Number(prev.totalRemainingValue || 0)) : 0;
+      const avgInv = prev && prevStock > 0 && repStock > 0
+        ? roundMoney((prevStock + repStock) / 2)
+        : repStock;
+
+      const cycTurn = avgInv > 0 ? Number((repCogs / avgInv).toFixed(2)) : 0;
+      const annTurn = repDays > 0 && cycTurn > 0 ? Number((cycTurn * (365 / repDays)).toFixed(1)) : 0;
+      const daysPerCyc = annTurn > 0 ? Math.round(365 / annTurn) : 0;
+
+      return {
+        id: rep.id || idx,
+        label: `جرد ${idx + 1} (${label})`,
+        fullDate,
+        elapsedDays: repDays,
+        isEstimatedDays: isEst,
+        cogs: repCogs,
+        avgInventoryCapital: avgInv,
+        cycleTurnover: cycTurn,
+        annualTurnover: annTurn,
+        daysPerCycle: daysPerCyc,
+        netProfit: repNet,
+        expenses: repExp,
+      };
+    });
+
+    const useMultiPeriod = timeHorizon !== 'cycle' && periodReports.length > 1;
+    let scopeLabel = previousReport ? `دورة الجرد (${elapsedDays} يوماً)` : 'الجرد المرجعي الأول';
+    let periodDays = elapsedDays;
+    let isEstimatedDays = !previousReport;
+    let cogs = roundMoney(Math.max(0, Number(currentReport.totalRevenue || 0) - Number(currentReport.totalProfit || 0)));
+    let revenue = roundMoney(Number(currentReport.totalRevenue || 0));
+    let grossProfit = roundMoney(Number(currentReport.totalProfit || 0));
+    let expenses = roundMoney(Number(currentReport.totalExpenses || 0));
+    let netProfit = roundMoney(Number(currentReport.netProfit ?? (grossProfit - expenses)));
+    let curStockValue = roundMoney(Number(currentReport.totalRemainingValue || 0));
+    let prevStockValue: number | null = previousReport ? roundMoney(Number(previousReport.totalRemainingValue || 0)) : null;
+    let avgInventoryCapital = prevStockValue !== null && prevStockValue > 0 && curStockValue > 0
+      ? roundMoney((prevStockValue + curStockValue) / 2)
+      : curStockValue;
+
+    if (useMultiPeriod) {
+      const chronoPeriod = [...periodReports].reverse();
+      const earliestId = chronoPeriod[0]?.id;
+      const earliestIdxInSorted = earliestId
+        ? sortedReports.findIndex((r) => r.id === earliestId)
+        : sortedReports.indexOf(chronoPeriod[0]);
+      const priorToPeriod =
+        earliestIdxInSorted >= 0 && earliestIdxInSorted + 1 < sortedReports.length
+          ? sortedReports[earliestIdxInSorted + 1]
+          : null;
+
+      const reportsToSum = priorToPeriod ? chronoPeriod : chronoPeriod.slice(1);
+      const spanStartDate = priorToPeriod ? priorToPeriod.date : chronoPeriod[0].date;
+      const spanEndDate = chronoPeriod[chronoPeriod.length - 1].date;
+
+      periodDays = Math.max(
+        1,
+        Math.round(Math.abs(safeParseDate(spanEndDate).getTime() - safeParseDate(spanStartDate).getTime()) / (1000 * 60 * 60 * 24))
+      );
+      isEstimatedDays = false;
+
+      cogs = roundMoney(reportsToSum.reduce((acc, r) => acc + Math.max(0, Number(r.totalRevenue || 0) - Number(r.totalProfit || 0)), 0));
+      revenue = roundMoney(reportsToSum.reduce((acc, r) => acc + Number(r.totalRevenue || 0), 0));
+      grossProfit = roundMoney(reportsToSum.reduce((acc, r) => acc + Number(r.totalProfit || 0), 0));
+      expenses = roundMoney(reportsToSum.reduce((acc, r) => acc + Number(r.totalExpenses || 0), 0));
+      netProfit = roundMoney(reportsToSum.reduce((acc, r) => acc + Number(r.netProfit ?? (Number(r.totalProfit || 0) - Number(r.totalExpenses || 0))), 0));
+
+      const stockSamples = (priorToPeriod ? [priorToPeriod, ...chronoPeriod] : chronoPeriod)
+        .map((r) => Number(r.totalRemainingValue || 0))
+        .filter((v) => v > 0);
+      curStockValue = roundMoney(Number(chronoPeriod[chronoPeriod.length - 1].totalRemainingValue || 0));
+      prevStockValue = roundMoney(Number(spanStartDate ? (priorToPeriod || chronoPeriod[0]).totalRemainingValue || 0 : 0));
+      avgInventoryCapital = stockSamples.length > 0
+        ? roundMoney(stockSamples.reduce((a, b) => a + b, 0) / stockSamples.length)
+        : curStockValue;
+
+      const horizonName = timeHorizon === '3months' ? 'آخر 3 أشهر' : (timeHorizon === '6months' ? 'آخر 6 أشهر' : 'كامل المسار');
+      scopeLabel = `${horizonName} (${periodDays} يوماً · ${reportsToSum.length} ${reportsToSum.length === 1 ? 'دورة' : 'دورات'})`;
+    }
+
+    const cycleTurnover = avgInventoryCapital > 0 ? Number((cogs / avgInventoryCapital).toFixed(2)) : 0;
+    const annualTurnover = periodDays > 0 && cycleTurnover > 0
+      ? Number((cycleTurnover * (365 / periodDays)).toFixed(1))
+      : 0;
+    const daysPerCycle = annualTurnover > 0 ? Math.round(365 / annualTurnover) : 0;
+    const annualReturnOnCapitalPct = avgInventoryCapital > 0 && periodDays > 0
+      ? Number(((netProfit / avgInventoryCapital) * (365 / periodDays) * 100).toFixed(1))
+      : 0;
+
+    const expenseCoverageMultiple = expenses > 0 ? Number((grossProfit / expenses).toFixed(1)) : null;
+    const deadStockCapital = roundMoney(summaryMetrics.deadStockCapital || 0);
+    const activeWorkingCapital = roundMoney(Math.max(0, curStockValue - deadStockCapital));
+    const frozenCapitalPct = curStockValue > 0 ? Number(((deadStockCapital / curStockValue) * 100).toFixed(1)) : 0;
+
+    let status: 'fast' | 'healthy' | 'slow' = 'healthy';
+    let statusLabel = 'دوران متوازن وجيد';
+    let statusSummary = `رأس مالك المستثمر في البضاعة يدور بمعدل ${annualTurnover} دورة في السنة، أي أن الدينار يعود لك كاشاً كل ${daysPerCycle} يوماً تقريباً.`;
+
+    if (annualTurnover <= 0) {
+      status = 'slow';
+      statusLabel = 'بانتظار مبيعات جرد كافية';
+      statusSummary = 'سجّل مبيعات في الجرد لحساب سرعة دوران رأس المال ومدة تحوّل البضاعة إلى كاش.';
+    } else if (annualTurnover >= 12) {
+      status = 'fast';
+      statusLabel = 'دوران سريع وسيولة نشطة';
+      statusSummary = `أداء قوي لتجارة التجزئة: رأس مالك يدور ${annualTurnover} مرة سنوياً (كل ${daysPerCycle} يوماً)، مما يحافظ على تدفق كاش مستمر للسداد ومواجهة الأزمات.`;
+    } else if (annualTurnover < 6) {
+      status = 'slow';
+      statusLabel = 'دوران بطيء — خطر تجمّد السيولة';
+      statusSummary = `انتباه: رأس المال يستغرق ${daysPerCycle} يوماً ليعود كاشاً (${annualTurnover} دورة/سنة فقط). راجع البضاعة الراكدة وقلّل كميات الشراء للأصناف البطيئة.`;
+    }
+
+    const categoryTurnovers: CategoryTurnoverRow[] = categoryBreakdown
+      .filter((c) => c.remainingValue > 0 || c.cogs > 0)
+      .map((c) => {
+        const catCyc = c.remainingValue > 0 ? c.cogs / c.remainingValue : 0;
+        const catAnn = elapsedDays > 0 && catCyc > 0 ? Number((catCyc * (365 / elapsedDays)).toFixed(1)) : 0;
+        const catDays = catAnn > 0 ? Math.round(365 / catAnn) : 0;
+        const catRet = c.remainingValue > 0 && elapsedDays > 0
+          ? Number(((c.profit / c.remainingValue) * (365 / elapsedDays) * 100).toFixed(1))
+          : 0;
+        return {
+          category: c.category,
+          remainingValue: c.remainingValue,
+          cogs: c.cogs,
+          profit: c.profit,
+          annualTurnover: catAnn,
+          daysPerCycle: catDays,
+          annualReturnPct: catRet,
+        };
+      })
+      .sort((a, b) => b.annualTurnover - a.annualTurnover);
+
+    return {
+      scopeLabel,
+      elapsedDays: periodDays,
+      isEstimatedDays,
+      cogs,
+      revenue,
+      grossProfit,
+      expenses,
+      netProfit,
+      curStockValue,
+      prevStockValue,
+      avgInventoryCapital,
+      cycleTurnover,
+      annualTurnover,
+      daysPerCycle,
+      annualReturnOnCapitalPct,
+      expenseCoverageMultiple,
+      deadStockCapital,
+      activeWorkingCapital,
+      frozenCapitalPct,
+      status,
+      statusLabel,
+      statusSummary,
+      history,
+      categoryTurnovers,
+    };
+  }, [
+    currentReport,
+    previousReport,
+    sortedReports,
+    periodReports,
+    timeHorizon,
+    elapsedDays,
+    summaryMetrics.deadStockCapital,
+    categoryBreakdown,
+    t,
+  ]);
+
   // Filtered items for list view
   const displayItems = useMemo(() => {
     if (!filterQuery) return analyzedItems;
@@ -1538,6 +1734,7 @@ export function useInventoryAnalyticsData({
     dailyPurchases,
     supplierPerformanceData,
     multiInventoryTrends,
+    capitalTurnover,
     displayItems,
   };
 }
