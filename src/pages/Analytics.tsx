@@ -6,7 +6,7 @@ import { db } from '../lib/firebase';
 import { useAppContext } from '../AppContext';
 import { safeParseDate, sanitizeProduct } from '../lib/utils';
 import { InventoryAnalytics } from '../components/inventory/InventoryAnalytics';
-import { Supplier, SupplierTransaction, Debt } from '../types';
+import { Supplier, SupplierTransaction, Debt, Expense, PersonalExpense, PersonalExpenseCycle } from '../types';
 
 export default function Analytics() {
   const { t } = useTranslation();
@@ -17,6 +17,9 @@ export default function Analytics() {
   const [purchases, setPurchases] = useState<any[]>([]);
   const [supplierTransactions, setSupplierTransactions] = useState<SupplierTransaction[]>([]);
   const [debts, setDebts] = useState<Debt[]>([]);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [personalExpenses, setPersonalExpenses] = useState<PersonalExpense[]>([]);
+  const [personalExpenseCycles, setPersonalExpenseCycles] = useState<PersonalExpenseCycle[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -29,6 +32,9 @@ export default function Analytics() {
     let unsubPurchases: any;
     let unsubSupplierTx: any;
     let unsubDebts: any;
+    let unsubExpenses: any;
+    let unsubPersonalExpenses: any;
+    let unsubPersonalCycles: any;
 
     try {
       // Products Listener
@@ -64,6 +70,36 @@ export default function Analytics() {
         setDebts(snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Debt)));
       });
 
+      // Pending (un-audited) Store Expenses Listener
+      const expensesPath = `users/${uid}/expenses`;
+      const expensesQuery = query(
+        collection(db, expensesPath),
+        where('audited', '==', false),
+        limit(200)
+      );
+      unsubExpenses = onSnapshot(expensesQuery, (snap) => {
+        setExpenses(snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Expense)));
+      }, (err) => {
+        console.warn("Expenses listener note:", err);
+      });
+
+      // Personal Expenses (Active + Archived) & Archived Cycles Listeners (used ONLY for growth-surplus insight in Evaluation)
+      const personalPath = `users/${uid}/personal_expenses`;
+      const personalQuery = query(collection(db, personalPath), orderBy('date', 'desc'), limit(400));
+      unsubPersonalExpenses = onSnapshot(personalQuery, (snap) => {
+        setPersonalExpenses(snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as PersonalExpense)));
+      }, (err) => {
+        console.warn("Personal expenses listener note:", err);
+      });
+
+      const personalCyclesPath = `users/${uid}/personalExpenseCycles`;
+      const personalCyclesQuery = query(collection(db, personalCyclesPath), orderBy('createdAt', 'desc'), limit(60));
+      unsubPersonalCycles = onSnapshot(personalCyclesQuery, (snap) => {
+        setPersonalExpenseCycles(snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as PersonalExpenseCycle)));
+      }, (err) => {
+        console.warn("Personal cycles listener note:", err);
+      });
+
       // Supplier Transactions Listener: identical source as Suppliers page
       const txPath = `users/${uid}/supplierTransactions`;
       unsubSupplierTx = onSnapshot(collection(db, txPath), (snap) => {
@@ -84,8 +120,11 @@ export default function Analytics() {
       if (unsubPurchases) unsubPurchases();
       if (unsubSupplierTx) unsubSupplierTx();
       if (unsubDebts) unsubDebts();
+      if (unsubExpenses) unsubExpenses();
+      if (unsubPersonalExpenses) unsubPersonalExpenses();
+      if (unsubPersonalCycles) unsubPersonalCycles();
     };
-  }, [user]);
+  }, [user?.uid]);
 
   if (loading) {
     return (
@@ -109,6 +148,9 @@ export default function Analytics() {
           supplierTransactions={supplierTransactions}
           suppliers={suppliers}
           debts={debts}
+          expenses={expenses}
+          personalExpenses={personalExpenses}
+          personalExpenseCycles={personalExpenseCycles}
           settings={settings}
         />
       </motion.div>

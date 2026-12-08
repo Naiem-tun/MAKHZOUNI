@@ -1,4 +1,4 @@
-import { UserSettings, Supplier, SupplierTransaction, Debt } from '../../../types';
+import { UserSettings, Supplier, SupplierTransaction, Debt, Expense, PersonalExpense, PersonalExpenseCycle } from '../../../types';
 
 export interface InventoryAnalyticsProps {
   inventoryReports: any[];
@@ -7,6 +7,9 @@ export interface InventoryAnalyticsProps {
   supplierTransactions?: SupplierTransaction[];
   suppliers?: Supplier[];
   debts?: Debt[];
+  expenses?: Expense[];
+  personalExpenses?: PersonalExpense[];
+  personalExpenseCycles?: PersonalExpenseCycle[];
   settings: UserSettings;
 }
 
@@ -351,4 +354,138 @@ export interface CapitalTurnoverMetrics {
   history: CapitalTurnoverHistoryPoint[];
   categoryTurnovers: CategoryTurnoverRow[];
 }
+
+export interface CategoryCapitalShift {
+  category: string;
+  startValue: number;
+  endValue: number;
+  delta: number;
+  pctChange: number;
+  newItemsCount: number;
+  newItemsValue: number;
+}
+
+export interface NewStockedItemInfo {
+  name: string;
+  category: string;
+  remainingValue: number;
+  quantity: number;
+}
+
+export interface ProfitCashFlowAnalysis {
+  scopeLabel: string;
+  startDateLabel: string;
+  endDateLabel: string;
+  netProfit: number;
+  startStockValue: number;
+  endStockValue: number;
+  stockDelta: number;
+  freeCashFlow: number;
+  absorbedRatioPct: number;
+  newItemsCount: number;
+  newItemsCapital: number;
+  topNewItems: NewStockedItemInfo[];
+  absorbingCategories: CategoryCapitalShift[];
+  releasingCategories: CategoryCapitalShift[];
+  allCategoryShifts: CategoryCapitalShift[];
+  status: 'cash_surplus' | 'stock_reinvested' | 'cash_drain';
+  statusTitle: string;
+  statusExplanation: string;
+}
+
+export interface EffectivenessPillar {
+  id: string;
+  title: string;
+  actualValue: string;
+  benchmarkLabel: string;
+  rating: 'strong' | 'moderate' | 'weak';
+  ratingLabel: string;
+  insight: string;
+}
+
+export interface ForecastScenario {
+  id: 'cautious' | 'baseline' | 'optimistic';
+  label: string;
+  subtitle: string;
+  sixMonthRevenue: number;
+  sixMonthNetProfit: number;
+  twelveMonthRevenue: number;
+  twelveMonthNetProfit: number;
+  projectedEndStock: number;
+}
+
+export interface ForecastChartPoint {
+  label: string;
+  isProjected: boolean;
+  monthlyRevenue: number;
+  monthlyNetProfit: number;
+  optimisticNetProfit: number;
+  cautiousNetProfit: number;
+}
+
+export interface ProjectEvaluationMetrics {
+  hasMultiCycleHistory: boolean;
+  cyclesAnalyzedCount: number;
+  dataSpanDays: number;
+  // Scale & Size
+  tierId: 'micro' | 'small_active' | 'growing_hub' | 'major_retail';
+  tierName: string;
+  tierIndex: number; // 1..4
+  tierDescription: string;
+  nextTierName: string | null;
+  nextTierThreshold: number | null;
+  progressToNextTierPct: number;
+  dailyRevenue: number;
+  dailyNetProfit: number;
+  monthlyRevenue: number;
+  monthlyExpenses: number;
+  monthlyNetProfit: number;
+  pendingExpensesTotal: number;
+  pendingExpensesCount: number;
+  daysSinceLastInventory: number;
+  expectedOpenCycleDays: number;
+  expectedOpenCycleGrossProfit: number;
+  expectedOpenCycleExpensesBudget: number;
+  pendingShareOfCycleGrossPct: number;
+  annualizedRevenue: number;
+  annualizedGrossProfit: number;
+  annualizedExpenses: number;
+  annualizedNetProfit: number;
+  currentStockCapital: number;
+  // Valuation
+  valuationLow: number;
+  valuationHigh: number;
+  valuationMultiplier: number;
+  // Effectiveness
+  effectivenessScore: number; // 0..100
+  effectivenessVerdict: string;
+  roiAnnualPct: number;
+  netMarginPct: number;
+  grossMarginPct: number;
+  expenseLoadPct: number;
+  strongestAsset: string;
+  mainBottleneck: string;
+  pillars: EffectivenessPillar[];
+  // Personal Draws & True Reinvestment Surplus (strictly separated from shop profit)
+  personalActiveTotal: number;
+  personalActiveCount: number;
+  personalArchivedTotal: number;
+  personalCyclesCount: number;
+  personalTotalTracked: number;
+  personalMonthlyAvg: number;
+  monthlyReinvestmentSurplus: number;
+  profitRetainedPct: number;
+  retentionAlertLevel: 'none' | 'warning' | 'critical';
+  retentionAlertTitle: string;
+  retentionAlertMessage: string;
+  // Future Forecast
+  monthlyGrowthRatePct: number;
+  trajectoryDirection: 'up' | 'flat' | 'down';
+  trajectoryLabel: string;
+  trajectorySummary: string;
+  scenarios: ForecastScenario[];
+  chartPoints: ForecastChartPoint[];
+}
+
+
 

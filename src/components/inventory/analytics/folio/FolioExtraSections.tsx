@@ -17,7 +17,10 @@ import {
 import { UserSettings } from '../../../../types';
 import { FolioSectionShell } from './FolioPrimitives';
 import { FolioTheme } from './folioTypes';
-import { FolioCapitalTurnoverSection } from './FolioCapitalTurnoverSection';
+import {
+  FolioCapitalTurnoverSection,
+  FolioProfitCashFlowSection,
+} from './FolioCapitalTurnoverSection';
 import {
   AnalyzedItem,
   CapitalTurnoverMetrics,
@@ -27,6 +30,7 @@ import {
   MarginSqueezeAnalysis,
   MarketDebtsStats,
   ParetoAnalysis,
+  ProfitCashFlowAnalysis,
   StoreHealthDiagnostic,
   SummaryMetrics,
   SupplierPerformanceData,
@@ -52,6 +56,7 @@ interface FolioDiagnosticViewProps {
   storeHealthDiagnostic: StoreHealthDiagnostic | null;
   macroStrategicDiagnostic: MacroStrategicDiagnostic | null;
   capitalTurnover: CapitalTurnoverMetrics | null;
+  profitCashFlow: ProfitCashFlowAnalysis | null;
   cycleHighlights: CycleHighlights | null;
   marketDebtsStats: MarketDebtsStats;
   paretoProfitAnalysis: ParetoAnalysis;
@@ -68,6 +73,7 @@ export const FolioDiagnosticView: React.FC<FolioDiagnosticViewProps> = ({
   storeHealthDiagnostic,
   macroStrategicDiagnostic,
   capitalTurnover,
+  profitCashFlow,
   cycleHighlights,
   marketDebtsStats,
   paretoProfitAnalysis,
@@ -293,10 +299,18 @@ export const FolioDiagnosticView: React.FC<FolioDiagnosticViewProps> = ({
         indexNumber="02"
       />
 
-      {/* Section C: Pareto 80/20 + Margin Squeeze Radar */}
+      {/* Section C: Where Did the Profit Go? (Profit-to-Cash & Category Capital Shifts) */}
+      <FolioProfitCashFlowSection
+        analysis={profitCashFlow}
+        theme={theme}
+        settings={settings}
+        indexNumber="03"
+      />
+
+      {/* Section D: Pareto 80/20 + Margin Squeeze Radar */}
       <FolioSectionShell
         id="folio-diag-pareto"
-        indexNumber="03"
+        indexNumber="04"
         kicker="الربحية وحماية الهوامش"
         title="قاعدة 80/20 للأرباح الذهبية ورادار تآكل الأسعار"
         leadLeft="تحدد قاعدة 80/20 النخبة الصغيرة من الأصناف التي تصنع السواد الأعظم من أرباحك، حتى تضمن عدم نفادها أبداً من الرفوف."
@@ -455,10 +469,10 @@ export const FolioDiagnosticView: React.FC<FolioDiagnosticViewProps> = ({
         </div>
       </FolioSectionShell>
 
-      {/* Section D: Cycle Highlights & Market Debts */}
+      {/* Section E: Cycle Highlights & Market Debts */}
       <FolioSectionShell
         id="folio-diag-debts"
-        indexNumber="04"
+        indexNumber="05"
         kicker="الديون وأبرز النجوم"
         title="موقف الديون في السوق وأبرز الأصناف المؤثرة"
         leadLeft="مقارنة سريعة بين السيولة المستحقة لك عند الزبائن والالتزامات المستحقة للموردين، لتقييم صافي الموقف المالي الخارجي."

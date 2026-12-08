@@ -29,7 +29,14 @@ import {
   MultiInventoryTrendItem,
   CapitalTurnoverMetrics,
   CapitalTurnoverHistoryPoint,
-  CategoryTurnoverRow
+  CategoryTurnoverRow,
+  ProfitCashFlowAnalysis,
+  CategoryCapitalShift,
+  NewStockedItemInfo,
+  ProjectEvaluationMetrics,
+  EffectivenessPillar,
+  ForecastScenario,
+  ForecastChartPoint
 } from './types';
 
 interface UseInventoryAnalyticsDataParams extends InventoryAnalyticsProps {
@@ -48,6 +55,9 @@ export function useInventoryAnalyticsData({
   supplierTransactions = [],
   suppliers = [],
   debts = [],
+  expenses = [],
+  personalExpenses = [],
+  personalExpenseCycles = [],
   settings,
   timeHorizon,
   selectedReportIndex,
@@ -1695,6 +1705,795 @@ export function useInventoryAnalyticsData({
     t,
   ]);
 
+  // Profit-to-Cash Reconciliation & Category Capital Shift ("Where did the profit go?")
+  const profitCashFlow = useMemo((): ProfitCashFlowAnalysis | null => {
+    if (!currentReport || sortedReports.length < 2) return null;
+
+    let startReport: any = previousReport;
+    let endReport: any = currentReport;
+    let netProfit = roundMoney(
+      Number(currentReport.netProfit ?? (Number(currentReport.totalProfit || 0) - Number(currentReport.totalExpenses || 0)))
+    );
+    let scopeLabel = `مقارنة بالجرد السابق (${elapsedDays} يوماً)`;
+
+    const useMultiPeriod = timeHorizon !== 'cycle' && periodReports.length > 1;
+    if (useMultiPeriod) {
+      const chronoPeriod = [...periodReports].reverse();
+      const earliestId = chronoPeriod[0]?.id;
+      const earliestIdxInSorted = earliestId
+        ? sortedReports.findIndex((r) => r.id === earliestId)
+        : sortedReports.indexOf(chronoPeriod[0]);
+      const priorToPeriod =
+        earliestIdxInSorted >= 0 && earliestIdxInSorted + 1 < sortedReports.length
+          ? sortedReports[earliestIdxInSorted + 1]
+          : null;
+
+      const reportsToSum = priorToPeriod ? chronoPeriod : chronoPeriod.slice(1);
+      startReport = priorToPeriod || chronoPeriod[0];
+      endReport = chronoPeriod[chronoPeriod.length - 1];
+      netProfit = roundMoney(
+        reportsToSum.reduce(
+          (acc, r) => acc + Number(r.netProfit ?? (Number(r.totalProfit || 0) - Number(r.totalExpenses || 0))),
+          0
+        )
+      );
+      const horizonName =
+        timeHorizon === '3months' ? 'آخر 3 أشهر' : timeHorizon === '6months' ? 'آخر 6 أشهر' : 'كامل المسار';
+      scopeLabel = `${horizonName} (${reportsToSum.length} ${reportsToSum.length === 1 ? 'دورة' : 'دورات'})`;
+    }
+
+    if (!startReport || !endReport || startReport === endReport) return null;
+
+    const startStockValue = roundMoney(Number(startReport.totalRemainingValue || 0));
+    const endStockValue = roundMoney(Number(endReport.totalRemainingValue || 0));
+    const stockDelta = roundMoney(endStockValue - startStockValue);
+    const freeCashFlow = roundMoney(netProfit - stockDelta);
+    const absorbedRatioPct =
+      netProfit > 0 && stockDelta > 0
+        ? Number(((stockDelta / netProfit) * 100).toFixed(1))
+        : 0;
+
+    const startDateLabel = formatAppDate(safeParseDate(startReport.date), 'ar', t, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+    const endDateLabel = formatAppDate(safeParseDate(endReport.date), 'ar', t, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+
+    const getItemVal = (it: any) =>
+      roundMoney(
+        it.remainingValue !== undefined
+          ? Number(it.remainingValue || 0)
+          : Number(it.quantityAfter || 0) * Number(it.purchasePrice || 0)
+      );
+
+    const getCatName = (it: any) => String(it.category || '').trim() || 'عام';
+
+    // Collect keys of items existing in startReport to detect newly introduced products
+    const startNames = new Set<string>();
+    const startBarcodes = new Set<string>();
+    const startCatMap = new Map<string, number>();
+    let startItemsSum = 0;
+
+    (startReport.items || []).forEach((it: any) => {
+      const nKey = String(it.productName || '').trim().toLowerCase();
+      const bKey = String(it.barcode || '').trim().toLowerCase();
+      if (nKey) startNames.add(nKey);
+      if (bKey) startBarcodes.add(bKey);
+
+      const val = getItemVal(it);
+      const cat = getCatName(it);
+      startCatMap.set(cat, roundMoney((startCatMap.get(cat) || 0) + val));
+      startItemsSum = roundMoney(startItemsSum + val);
+    });
+
+    if (Math.abs(startStockValue - startItemsSum) > 1) {
+      const diff = roundMoney(startStockValue - startItemsSum);
+      startCatMap.set('أخرى / فروقات', roundMoney((startCatMap.get('أخرى / فروقات') || 0) + diff));
+    }
+
+    const endCatMap = new Map<string, number>();
+    const newByCatMap = new Map<string, { count: number; value: number }>();
+    const newItemsList: NewStockedItemInfo[] = [];
+    let endItemsSum = 0;
+    let newItemsCount = 0;
+    let newItemsCapital = 0;
+
+    (endReport.items || []).forEach((it: any) => {
+      const val = getItemVal(it);
+      const cat = getCatName(it);
+      endCatMap.set(cat, roundMoney((endCatMap.get(cat) || 0) + val));
+      endItemsSum = roundMoney(endItemsSum + val);
+
+      if (val > 0.01) {
+        const nKey = String(it.productName || '').trim().toLowerCase();
+        const bKey = String(it.barcode || '').trim().toLowerCase();
+        const existedBefore = (nKey && startNames.has(nKey)) || (bKey && startBarcodes.has(bKey));
+        if (!existedBefore) {
+          newItemsCount += 1;
+          newItemsCapital = roundMoney(newItemsCapital + val);
+          const catEntry = newByCatMap.get(cat) || { count: 0, value: 0 };
+          catEntry.count += 1;
+          catEntry.value = roundMoney(catEntry.value + val);
+          newByCatMap.set(cat, catEntry);
+          newItemsList.push({
+            name: String(it.productName || 'صنف جديد'),
+            category: cat,
+            remainingValue: val,
+            quantity: cleanQuantity(Number(it.quantityAfter || 0)),
+          });
+        }
+      }
+    });
+
+    if (Math.abs(endStockValue - endItemsSum) > 1) {
+      const diff = roundMoney(endStockValue - endItemsSum);
+      endCatMap.set('أخرى / فروقات', roundMoney((endCatMap.get('أخرى / فروقات') || 0) + diff));
+    }
+
+    const allCats = new Set<string>([...startCatMap.keys(), ...endCatMap.keys()]);
+    const allCategoryShifts: CategoryCapitalShift[] = Array.from(allCats)
+      .map((cat) => {
+        const sVal = roundMoney(startCatMap.get(cat) || 0);
+        const eVal = roundMoney(endCatMap.get(cat) || 0);
+        const delta = roundMoney(eVal - sVal);
+        const pctChange =
+          sVal > 0 ? Number(((delta / sVal) * 100).toFixed(1)) : eVal > 0 ? 100 : 0;
+        const newInfo = newByCatMap.get(cat);
+        return {
+          category: cat,
+          startValue: sVal,
+          endValue: eVal,
+          delta,
+          pctChange,
+          newItemsCount: newInfo?.count || 0,
+          newItemsValue: newInfo?.value || 0,
+        };
+      })
+      .filter((c) => c.startValue > 0 || c.endValue > 0)
+      .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+
+    const absorbingCategories = [...allCategoryShifts]
+      .filter((c) => c.delta > 0.01)
+      .sort((a, b) => b.delta - a.delta);
+
+    const releasingCategories = [...allCategoryShifts]
+      .filter((c) => c.delta < -0.01)
+      .sort((a, b) => a.delta - b.delta);
+
+    const topNewItems = [...newItemsList]
+      .sort((a, b) => b.remainingValue - a.remainingValue)
+      .slice(0, 6);
+
+    const topAbsorber = absorbingCategories[0];
+    let status: 'cash_surplus' | 'stock_reinvested' | 'cash_drain' = 'stock_reinvested';
+    let statusTitle = 'جزء من الربح تحوّل إلى بضاعة إضافية';
+    let statusExplanation = `حقق متجرك صافي ربح متزن، مع إعادة استثمار جزء منه في توسعة المخزون.${topAbsorber ? ` الفئة الأكثر سحباً للسيولة كانت «${topAbsorber.category}».` : ''}`;
+
+    if (freeCashFlow < 0) {
+      status = 'cash_drain';
+      statusTitle = 'المخزون امتص كامل الربح وسحب من السيولة';
+      statusExplanation = `ارتفعت قيمة البضاعة على الرفوف بأكثر من صافي الربح نفسه.${topAbsorber ? ` السبب الأكبر هو توسّع فئة «${topAbsorber.category}».` : ''} راقب المشتريات قبل الجرد القادم لتعود السيولة للصندوق.`;
+    } else if (stockDelta <= 0 || (netProfit > 0 && stockDelta <= netProfit * 0.4)) {
+      status = 'cash_surplus';
+      statusTitle = 'فائض نقدي حر ممتاز متاح في اليد';
+      statusExplanation =
+        stockDelta <= 0
+          ? 'تقلّصت قيمة المخزون أو استقرت، مما حوّل صافي ربحك بالكامل (وزيادة) إلى كاش حر يمكن تخصيصه للاحتياطي.'
+          : 'بقي الجزء الأكبر من صافي ربحك كاشاً حراً خارج البضاعة، دون تضخم مفرط في المخزون.';
+    }
+
+    return {
+      scopeLabel,
+      startDateLabel,
+      endDateLabel,
+      netProfit,
+      startStockValue,
+      endStockValue,
+      stockDelta,
+      freeCashFlow,
+      absorbedRatioPct,
+      newItemsCount,
+      newItemsCapital,
+      topNewItems,
+      absorbingCategories,
+      releasingCategories,
+      allCategoryShifts,
+      status,
+      statusTitle,
+      statusExplanation,
+    };
+  }, [currentReport, previousReport, sortedReports, periodReports, timeHorizon, elapsedDays, t]);
+
+  // Holistic Project Evaluation: Scale, Effectiveness, Valuation & 6-12M Forecast
+  const projectEvaluation = useMemo((): ProjectEvaluationMetrics | null => {
+    if (sortedReports.length === 0) return null;
+
+    const chronoAll = [...sortedReports].reverse();
+    const hasMultiCycleHistory = chronoAll.length >= 2;
+
+    // 1. Compute exact day intervals between reports
+    const intervals: number[] = [];
+    for (let i = 1; i < chronoAll.length; i++) {
+      const tPrev = safeParseDate(chronoAll[i - 1].date).getTime();
+      const tCurr = safeParseDate(chronoAll[i].date).getTime();
+      const d = Math.max(1, Math.round(Math.abs(tCurr - tPrev) / (1000 * 60 * 60 * 24)));
+      intervals.push(d);
+    }
+    const avgObservedInterval =
+      intervals.length > 0
+        ? Math.round(intervals.reduce((a, b) => a + b, 0) / intervals.length)
+        : 14;
+
+    interface CycleSample {
+      label: string;
+      days: number;
+      rev: number;
+      gross: number;
+      exp: number;
+      net: number;
+      stock: number;
+      dailyRev: number;
+      dailyGross: number;
+      dailyExp: number;
+      dailyNet: number;
+      monthlyRev: number;
+      monthlyNet: number;
+      timestamp: number;
+    }
+
+    const samples: CycleSample[] = chronoAll.map((rep, idx) => {
+      const repDate = safeParseDate(rep.date);
+      const label = formatAppDate(repDate, 'ar', t, { day: 'numeric', month: 'short' });
+      const days = idx === 0 ? Math.max(1, avgObservedInterval) : intervals[idx - 1];
+      const rev = roundMoney(Number(rep.totalRevenue || 0));
+      const gross = roundMoney(Number(rep.totalProfit || 0));
+      const exp = roundMoney(Number(rep.totalExpenses || 0));
+      const net = roundMoney(Number(rep.netProfit ?? (gross - exp)));
+      const stock = roundMoney(Number(rep.totalRemainingValue || 0));
+      return {
+        label,
+        days,
+        rev,
+        gross,
+        exp,
+        net,
+        stock,
+        dailyRev: rev / days,
+        dailyGross: gross / days,
+        dailyExp: exp / days,
+        dailyNet: net / days,
+        monthlyRev: (rev / days) * 30,
+        monthlyNet: (net / days) * 30,
+        timestamp: repDate.getTime(),
+      };
+    });
+
+    // If multi-cycle, ignore the 1st report's guessed interval in the weighted run-rate if we have >= 2 real measured cycles
+    const measuredSamples = samples.length > 2 ? samples.slice(1) : samples;
+    const recentSamples = measuredSamples.slice(-4);
+    let weightSum = 0;
+    let wDailyRev = 0;
+    let wDailyGross = 0;
+    let wDailyExp = 0;
+    let wDailyNet = 0;
+
+    recentSamples.forEach((s, idx) => {
+      const w = idx + 1;
+      weightSum += w;
+      wDailyRev += s.dailyRev * w;
+      wDailyGross += s.dailyGross * w;
+      wDailyExp += s.dailyExp * w;
+      wDailyNet += s.dailyNet * w;
+    });
+
+    const dailyRevenue = roundMoney(weightSum > 0 ? wDailyRev / weightSum : 0);
+    const baselineDailyGross = weightSum > 0 ? wDailyGross / weightSum : 0;
+    const historicalDailyExp = weightSum > 0 ? wDailyExp / weightSum : 0;
+
+    // Closed-cycle baseline stays strictly apples-to-apples (realized sales vs realized expenses)
+    const baselineDailyExp = historicalDailyExp;
+    const dailyNetProfit = roundMoney(weightSum > 0 ? wDailyNet / weightSum : 0);
+
+    // Live open-cycle pending expenses tracker (never distorts closed-cycle ratios)
+    const pendingExpensesList = expenses.filter(
+      (e) => !e.audited && Number(e.amount || 0) > 0
+    );
+    const pendingExpensesTotal = roundMoney(
+      pendingExpensesList.reduce((acc, e) => acc + Number(e.amount || 0), 0)
+    );
+    const pendingExpensesCount = pendingExpensesList.length;
+    const expectedOpenCycleDays = Math.max(daysSinceLatestInventory, avgObservedInterval, 30);
+    const expectedOpenCycleGrossProfit = roundMoney(baselineDailyGross * expectedOpenCycleDays);
+    const expectedOpenCycleExpensesBudget = roundMoney(historicalDailyExp * expectedOpenCycleDays);
+    const pendingShareOfCycleGrossPct =
+      expectedOpenCycleGrossProfit > 0
+        ? Number(((pendingExpensesTotal / expectedOpenCycleGrossProfit) * 100).toFixed(1))
+        : 0;
+
+    const monthlyRevenue = roundMoney(dailyRevenue * 30);
+    const monthlyExpenses = roundMoney(baselineDailyExp * 30);
+    const monthlyNetProfit = roundMoney(dailyNetProfit * 30);
+
+    const annualizedRevenue = roundMoney(dailyRevenue * 365);
+    const annualizedGrossProfit = roundMoney(baselineDailyGross * 365);
+    const annualizedExpenses = roundMoney(baselineDailyExp * 365);
+    const annualizedNetProfit = roundMoney(dailyNetProfit * 365);
+
+    const latestSample = samples[samples.length - 1];
+    const currentStockCapital = roundMoney(
+      latestSample.stock > 0 ? latestSample.stock : Number(currentReport?.totalRemainingValue || 0)
+    );
+    const dataSpanDays =
+      samples.length > 1
+        ? Math.max(
+            1,
+            Math.round(Math.abs(samples[samples.length - 1].timestamp - samples[0].timestamp) / (1000 * 60 * 60 * 24))
+          )
+        : latestSample.days;
+
+    // 2. Retail Scale Tier Classification (in TND-calibrated grocery retail bands)
+    let tierId: ProjectEvaluationMetrics['tierId'] = 'micro';
+    let tierName = 'مشروع ناشئ / تجارة قُرب صغيرة';
+    let tierIndex = 1;
+    let tierDescription =
+      'تجارة محلية صغيرة الحجم تعتمد على البيع اليومي المباشر؛ الأولوية فيها لحماية السيولة وتكثيف الأصناف الأساسية سريعة الدوران.';
+    let nextTierName: string | null = 'بقالة نشطة (حجم متوسط)';
+    let nextTierThreshold: number | null = 60000;
+
+    if (annualizedRevenue >= 420000) {
+      tierId = 'major_retail';
+      tierName = 'ميني ماركت / تجارة تجزئة كبرى';
+      tierIndex = 4;
+      tierDescription =
+        'مشروع تجاري كبير بحجم تدفقات قوي؛ النجاح هنا يعتمد على دقة المشتريات بالجملة، ضبط الفواقد، وسرعة دوران المخزون.';
+      nextTierName = null;
+      nextTierThreshold = null;
+    } else if (annualizedRevenue >= 180000) {
+      tierId = 'growing_hub';
+      tierName = 'متجر تجزئة قوي (فوق المتوسط)';
+      tierIndex = 3;
+      tierDescription =
+        'متجر راسخ بحجم مبيعات ممتاز ومصداقية عالية لدى الموردين؛ يملك قدرة حقيقية على تكوين احتياطي طوارئ والتفاوض على الأسعار.';
+      nextTierName = 'ميني ماركت / تجارة تجزئة كبرى';
+      nextTierThreshold = 420000;
+    } else if (annualizedRevenue >= 60000) {
+      tierId = 'small_active';
+      tierName = 'بقالة نشطة (حجم متوسط)';
+      tierIndex = 2;
+      tierDescription =
+        'تجارة متوسطة مستقرة تغطي مصاريفها وتولّد دخلاً شهرياً منتظماً، وهي في مرحلة مثالية لبناء رأس المال وتسريع الدوران.';
+      nextTierName = 'متجر تجزئة قوي (فوق المتوسط)';
+      nextTierThreshold = 180000;
+    }
+
+    const progressToNextTierPct = nextTierThreshold
+      ? Math.min(100, Math.max(4, Math.round((annualizedRevenue / nextTierThreshold) * 100)))
+      : 100;
+
+    // 2b. Personal Draws (Active + Archived Cycles) & True Reinvestment Surplus (strictly separated from store profit)
+    const activePersonalItems = personalExpenses.filter((item) => item.archived !== true && Number(item.amount || 0) > 0);
+    const personalActiveTotal = roundMoney(activePersonalItems.reduce((sum, item) => sum + Number(item.amount || 0), 0));
+    const personalActiveCount = activePersonalItems.length;
+
+    const personalArchivedTotalFromCycles = roundMoney(
+      personalExpenseCycles.reduce((sum, c) => sum + Number(c.totalAmount || 0), 0)
+    );
+    const archivedPersonalItemsFallback = roundMoney(
+      personalExpenses
+        .filter((item) => item.archived === true)
+        .reduce((sum, item) => sum + Number(item.amount || 0), 0)
+    );
+    const personalArchivedTotal =
+      personalExpenseCycles.length > 0 ? personalArchivedTotalFromCycles : archivedPersonalItemsFallback;
+    const personalCyclesCount = personalExpenseCycles.length;
+    const personalTotalTracked = roundMoney(personalActiveTotal + personalArchivedTotal);
+
+    let personalMonthlyAvg = 0;
+    if (personalTotalTracked > 0) {
+      const candidateTimestamps: number[] = [];
+      personalExpenses.forEach((item) => {
+        const ts = safeParseDate(item.date).getTime();
+        if (!isNaN(ts) && ts > 0) candidateTimestamps.push(ts);
+      });
+      personalExpenseCycles.forEach((c) => {
+        const ts = safeParseDate(c.startDate).getTime();
+        if (!isNaN(ts) && ts > 0) candidateTimestamps.push(ts);
+      });
+      const earliestPersonalTs = candidateTimestamps.length > 0 ? Math.min(...candidateTimestamps) : Date.now();
+      const personalSpanDays = Math.max(30, Math.round((Date.now() - earliestPersonalTs) / (1000 * 60 * 60 * 24)));
+      personalMonthlyAvg = roundMoney((personalTotalTracked / personalSpanDays) * 30);
+    }
+
+    const monthlyReinvestmentSurplus = roundMoney(monthlyNetProfit - personalMonthlyAvg);
+    const profitRetainedPct =
+      monthlyNetProfit > 0
+        ? Math.max(0, Math.min(100, Math.round((monthlyReinvestmentSurplus / monthlyNetProfit) * 100)))
+        : 0;
+
+    let retentionAlertLevel: 'none' | 'warning' | 'critical' = 'none';
+    let retentionAlertTitle = '';
+    let retentionAlertMessage = '';
+
+    if (personalTotalTracked > 0) {
+      if (monthlyReinvestmentSurplus <= 0 || profitRetainedPct < 10) {
+        retentionAlertLevel = 'critical';
+        retentionAlertTitle =
+          monthlyReinvestmentSurplus <= 0
+            ? 'إنذار خطر: المسحوبات الشخصية تتجاوز صافي ربح المحل'
+            : `إنذار استنزاف الأرباح: لا يتبقى داخل المحل سوى ${profitRetainedPct}% فقط`;
+        retentionAlertMessage =
+          monthlyReinvestmentSurplus <= 0
+            ? `متوسط سحبك الشخصي (${formatCurrency(personalMonthlyAvg, settings.currency, language)}/شهر) يفوق صافي ربح المحل (${formatCurrency(monthlyNetProfit, settings.currency, language)}/شهر)، ما يعني تآكلاً مباشراً في رأس مال البضاعة ما لم يتوقف النزيف.`
+            : `تسحب شخصياً قرابة ${formatCurrency(personalMonthlyAvg, settings.currency, language)} شهرياً من أصل ${formatCurrency(monthlyNetProfit, settings.currency, language)} ربح المحل، ولا يتبقى للتوسع أو الطوارئ سوى ${formatCurrency(Math.max(0, monthlyReinvestmentSurplus), settings.currency, language)} شهرياً. أي شهر بطيء أو مصروف مفاجئ قد يضغط فوراً على رأس المال.`;
+      } else if (profitRetainedPct < 25) {
+        retentionAlertLevel = 'warning';
+        retentionAlertTitle = `تنبيه: فائض النمو المتبقي محدود (${profitRetainedPct}% فقط من الربح)`;
+        retentionAlertMessage = `المسحوبات الشخصية تستهلك ${100 - profitRetainedPct}% من ربح المحل وتترك ${formatCurrency(monthlyReinvestmentSurplus, settings.currency, language)} شهرياً فقط لبناء رأس المال ومواجهة تقلبات السوق.`;
+      }
+    }
+
+    // 3. Trend & Monthly Growth Rate (use measured intervals when > 2 reports, and cap by retained capital)
+    const trendSamples = samples.length > 2 ? samples.slice(1) : samples;
+    let rawMonthlyGrowthPct = 0;
+    if (trendSamples.length >= 2) {
+      const tFirst = trendSamples[0];
+      const tLast = trendSamples[trendSamples.length - 1];
+      const firstRev = Math.max(1, tFirst.monthlyRev);
+      const lastRev = tLast.monthlyRev;
+      const trendSpanDays = Math.max(
+        1,
+        Math.round(Math.abs(tLast.timestamp - tFirst.timestamp) / (1000 * 60 * 60 * 24))
+      );
+      const monthsElapsed = Math.max(1, trendSpanDays / 30);
+      const rawPct = ((lastRev - firstRev) / firstRev / monthsElapsed) * 100 * 0.75;
+      rawMonthlyGrowthPct = Number(Math.max(-3.0, Math.min(2.5, rawPct)).toFixed(2));
+    }
+
+    let monthlyGrowthRatePct = rawMonthlyGrowthPct;
+    let growthConstrainedByDraws = false;
+
+    if (personalTotalTracked > 0) {
+      if (monthlyReinvestmentSurplus < 0) {
+        const deficitMonthlyDrainPct =
+          currentStockCapital > 0
+            ? Math.min(3.5, (Math.abs(monthlyReinvestmentSurplus) / currentStockCapital) * 100)
+            : 1.0;
+        const erosionRate = -Number(Math.max(0.25, deficitMonthlyDrainPct).toFixed(2));
+        monthlyGrowthRatePct = Number(
+          Math.max(-4.0, Math.min(rawMonthlyGrowthPct, erosionRate)).toFixed(2)
+        );
+        growthConstrainedByDraws = true;
+      } else if (monthlyGrowthRatePct > 0) {
+        if (monthlyReinvestmentSurplus === 0) {
+          monthlyGrowthRatePct = 0;
+          growthConstrainedByDraws = true;
+        } else {
+          const annualRetainedCapital = monthlyReinvestmentSurplus * 12;
+          const selfFundedAnnualCapPct =
+            currentStockCapital > 0 ? (annualRetainedCapital / currentStockCapital) * 100 : 0;
+          const capitalMonthlyCap = Math.max(
+            0,
+            (Math.pow(1 + selfFundedAnnualCapPct / 100, 1 / 12) - 1) * 100
+          );
+          const retentionFactor = Math.min(1, profitRetainedPct / 25);
+          const maxRealisticPositive = Number((Math.min(capitalMonthlyCap, 2.5) * retentionFactor).toFixed(2));
+          if (monthlyGrowthRatePct > maxRealisticPositive) {
+            monthlyGrowthRatePct = maxRealisticPositive;
+            growthConstrainedByDraws = true;
+          }
+        }
+      }
+    }
+
+    let trajectoryDirection: 'up' | 'flat' | 'down' = 'flat';
+    let trajectoryLabel =
+      retentionAlertLevel === 'critical'
+        ? 'مسار مقيّد — إنذار استنزاف الأرباح'
+        : growthConstrainedByDraws
+          ? 'مسار مستقر (نمو مقيّد بارتفاع المسحوبات)'
+          : 'مسار مستقر ومتوازن';
+    if (monthlyGrowthRatePct >= 0.6) {
+      trajectoryDirection = 'up';
+      trajectoryLabel = 'مسار صاعد ونمو متدرّج';
+    } else if (monthlyGrowthRatePct <= -0.6) {
+      trajectoryDirection = 'down';
+      trajectoryLabel =
+        retentionAlertLevel === 'critical' && monthlyReinvestmentSurplus < 0
+          ? 'مسار متراجع — إنذار استنزاف رأس المال'
+          : 'مسار متراجع يحتاج تدخلاً';
+    }
+
+    // 4. Effectiveness Pillars & Benchmarks
+    const roiAnnualPct =
+      currentStockCapital > 0 ? Number(((annualizedNetProfit / currentStockCapital) * 100).toFixed(1)) : 0;
+    const netMarginPct =
+      annualizedRevenue > 0 ? Number(((annualizedNetProfit / annualizedRevenue) * 100).toFixed(1)) : 0;
+    const grossMarginPct =
+      annualizedRevenue > 0 ? Number(((annualizedGrossProfit / annualizedRevenue) * 100).toFixed(1)) : 0;
+    const expenseLoadPct =
+      annualizedGrossProfit > 0 ? Number(((annualizedExpenses / annualizedGrossProfit) * 100).toFixed(1)) : 0;
+
+    const turnoverTurns = capitalTurnover?.annualTurnover || 0;
+    const frozenPct = capitalTurnover?.frozenCapitalPct || 0;
+
+    const roiRating: EffectivenessPillar['rating'] =
+      roiAnnualPct >= 35 ? 'strong' : roiAnnualPct >= 18 ? 'moderate' : 'weak';
+    const marginRating: EffectivenessPillar['rating'] =
+      netMarginPct >= 9 ? 'strong' : netMarginPct >= 4.5 ? 'moderate' : 'weak';
+    const turnoverRating: EffectivenessPillar['rating'] =
+      turnoverTurns >= 12 ? 'strong' : turnoverTurns >= 6 ? 'moderate' : 'weak';
+    const expenseRating: EffectivenessPillar['rating'] =
+      expenseLoadPct <= 25 && frozenPct < 15
+        ? 'strong'
+        : expenseLoadPct <= 40 && frozenPct < 25
+          ? 'moderate'
+          : 'weak';
+
+    const pillars: EffectivenessPillar[] = [
+      {
+        id: 'roi',
+        title: 'فاعلية رأس المال (العائد السنوي ROI)',
+        actualValue: `${roiAnnualPct}%`,
+        benchmarkLabel: 'المعيار التجاري الجيد: 30% فأكثر',
+        rating: roiRating,
+        ratingLabel:
+          roiRating === 'strong' ? 'فاعلية عالية' : roiRating === 'moderate' ? 'مقبول' : 'عائد ضعيف',
+        insight:
+          roiAnnualPct >= 30
+            ? 'رأس مالك الموضوع في المحل يولّد عائداً سنوياً يتفوق بوضوح على الادخار البنكي الخالي من المخاطر.'
+            : 'العائد السنوي مقارنة برأس المال المجمد في المخزون متواضع؛ تقليص البضاعة الراكدة سيرفع هذا الرقم فوراً.',
+      },
+      {
+        id: 'netMargin',
+        title: 'صافي الربحية من المبيعات',
+        actualValue: `${netMarginPct}%`,
+        benchmarkLabel: 'معيار التجزئة الغذائية: 6% – 12%',
+        rating: marginRating,
+        ratingLabel:
+          marginRating === 'strong' ? 'ربحية ممتازة' : marginRating === 'moderate' ? 'ضمن المتوسط' : 'هامش مضغوط',
+        insight: `من كل 100 د.ت مبيعات، يتحقق إجمالي ربح ${grossMarginPct}% ويبقى لك صافي ربح ${netMarginPct}% بعد مصاريف المحل.`,
+      },
+      {
+        id: 'turnover',
+        title: 'سرعة تدوير المال',
+        actualValue: turnoverTurns > 0 ? `${turnoverTurns} دورة/سنة` : '—',
+        benchmarkLabel: 'معيار البقالة الصحية: 10 – 18 دورة',
+        rating: turnoverRating,
+        ratingLabel:
+          turnoverRating === 'strong' ? 'سيولة نشطة' : turnoverRating === 'moderate' ? 'دوران متوازن' : 'دوران بطيء',
+        insight:
+          turnoverTurns >= 10
+            ? 'سرعة الدوران تحمي المحل من أزمات السيولة وتجعل النقد حاضراً عند مواعيد السداد.'
+            : 'بطء دوران المخزون يعني بقاء الأموال وقتاً أطول على الرفوف قبل تحولها لكاش.',
+      },
+      {
+        id: 'resilience',
+        title: 'انضباط المصاريف والمخزون الراكد',
+        actualValue: `${expenseLoadPct}% مصاريف · ${frozenPct}% راكد`,
+        benchmarkLabel: 'الهدف: مصاريف ≤ 25% وراكد < 15%',
+        rating: expenseRating,
+        ratingLabel:
+          expenseRating === 'strong' ? 'انضباط ممتاز' : expenseRating === 'moderate' ? 'مقبول' : 'يحتاج ضبطاً',
+        insight:
+          expenseLoadPct <= 25
+            ? 'المصاريف التشغيلية تحت السيطرة وتترك مساحة أمان ممتازة للأرباح والاحتياطي.'
+            : 'نسبة المصاريف أو المخزون الراكد تقتطع حصة مؤثرة من أرباحك الصافية.',
+      },
+    ];
+
+    const scoreMap = { strong: 25, moderate: 17, weak: 9 };
+    const effectivenessScore = Math.min(
+      100,
+      Math.max(25, pillars.reduce((acc, p) => acc + scoreMap[p.rating], 0))
+    );
+
+    const sortedPillars = [...pillars].sort((a, b) => scoreMap[b.rating] - scoreMap[a.rating]);
+    const strongestAsset = sortedPillars[0].title;
+    const weakestPillar = sortedPillars[sortedPillars.length - 1];
+    const mainBottleneck =
+      weakestPillar.rating === 'strong'
+        ? 'لا توجد نقطة اختناق حرجة — التركيز على التوسع المنظم وبناء احتياطي طوارئ'
+        : weakestPillar.title;
+
+    let effectivenessVerdict =
+      'المشروع يعمل بفاعلية جيدة ومستقرة؛ تحسين أضعف ركيزة سيزيد صافي الدخل بشكل مباشر.';
+    if (effectivenessScore >= 85) {
+      effectivenessVerdict =
+        'مشروع فعّال وعالي الكفاءة: يحقق عائداً مجزياً على رأس المال مع دوران نشط وانضباط مالي ممتاز.';
+    } else if (effectivenessScore < 55) {
+      effectivenessVerdict =
+        'المشروع يواجه ضغطاً في الكفاءة: الأرباح الصافية لا تتناسب بعد مع الجهد ورأس المال المستثمر، ويحتاج معالجة القيد الرئيسي أدناه.';
+    }
+
+    // 5. Business Operational Valuation (Stock at Cost + Annual Net Profit Multiplier)
+    const baseMult =
+      1.2 +
+      (effectivenessScore >= 80 ? 0.8 : effectivenessScore >= 60 ? 0.45 : 0.1) +
+      (trajectoryDirection === 'up' ? 0.3 : trajectoryDirection === 'down' ? -0.2 : 0);
+    const valuationMultiplier = Number(Math.max(1.0, Math.min(2.5, baseMult)).toFixed(2));
+    const safeAnnualNet = Math.max(0, annualizedNetProfit);
+    const valuationLow = roundMoney(currentStockCapital + safeAnnualNet * 1.0);
+    const valuationHigh = roundMoney(currentStockCapital + safeAnnualNet * valuationMultiplier);
+
+    // 6. 6-Month & 12-Month Projections (3 Scenarios + Trajectory Chart)
+    const projectSum = (monthlyBase: number, monthlyRatePct: number, months: number) => {
+      let sum = 0;
+      const r = monthlyRatePct / 100;
+      for (let m = 1; m <= months; m++) {
+        sum += monthlyBase * Math.pow(1 + r, m);
+      }
+      return roundMoney(sum);
+    };
+
+    const baselineRate = monthlyGrowthRatePct;
+    const optimisticRate = Number(Math.min(3.0, Math.max(baselineRate + 1.0, 0.8)).toFixed(2));
+    const cautiousRate = Number(Math.max(-4.0, baselineRate - 1.25).toFixed(2));
+
+    const actualRetentionRatio =
+      personalTotalTracked > 0
+        ? monthlyNetProfit > 0
+          ? Math.max(0, Math.min(1, monthlyReinvestmentSurplus / monthlyNetProfit))
+          : 0
+        : 0.35;
+
+    const hasPersonalDeficit = personalTotalTracked > 0 && monthlyReinvestmentSurplus < 0;
+
+    const buildScenario = (
+      id: ForecastScenario['id'],
+      label: string,
+      subtitle: string,
+      rate: number,
+      retentionShare: number,
+      applyDeficitDrain = false
+    ): ForecastScenario => {
+      const sixMonthRevenue = projectSum(monthlyRevenue, rate, 6);
+      const sixMonthNetProfit = projectSum(monthlyNetProfit, rate * 1.15, 6);
+      const twelveMonthRevenue = projectSum(monthlyRevenue, rate, 12);
+      const twelveMonthNetProfit = projectSum(monthlyNetProfit, rate * 1.15, 12);
+      const annualStockDelta = applyDeficitDrain
+        ? twelveMonthNetProfit - personalMonthlyAvg * 12
+        : twelveMonthNetProfit * retentionShare;
+      const projectedEndStock = roundMoney(
+        Math.max(0, currentStockCapital + annualStockDelta)
+      );
+      return {
+        id,
+        label,
+        subtitle,
+        sixMonthRevenue,
+        sixMonthNetProfit,
+        twelveMonthRevenue,
+        twelveMonthNetProfit,
+        projectedEndStock,
+      };
+    };
+
+    const scenarios: ForecastScenario[] = [
+      buildScenario(
+        'cautious',
+        'سيناريو الحذر',
+        'تباطؤ إضافي في السوق أو مصاريف طارئة',
+        cautiousRate,
+        actualRetentionRatio * 0.7,
+        hasPersonalDeficit
+      ),
+      buildScenario(
+        'baseline',
+        'السيناريو المرجّح',
+        hasPersonalDeficit
+          ? 'استمرار وتيرة السحب التي تتجاوز ربح المحل وتُضعف رأس المال'
+          : personalTotalTracked > 0 && profitRetainedPct < 20
+            ? 'استمرار وتيرتك الحالية مع سحب معظم الربح شخصياً'
+            : 'استمرار وتيرتك ومسارك الفعلي الحالي',
+        baselineRate,
+        actualRetentionRatio,
+        hasPersonalDeficit
+      ),
+      buildScenario(
+        'optimistic',
+        'سيناريو التحسين',
+        personalTotalTracked > 0 && profitRetainedPct < 20
+          ? 'ضبط المسحوبات وإبقاء حصة أكبر للتوسع وتنشيط البيع'
+          : 'تحسين التوريد وتسريع الدوران',
+        optimisticRate,
+        Math.min(0.65, actualRetentionRatio + 0.2),
+        false
+      ),
+    ];
+
+    const baselineScen = scenarios[1];
+    const trajectorySummary = hasMultiCycleHistory
+      ? hasPersonalDeficit
+        ? `استناداً إلى ${samples.length} دورات جرد عبر ${dataSpanDays} يوماً: يُقدَّر مسار الـ 12 شهراً بمبيعات نحو ${formatCurrency(baselineScen.twelveMonthRevenue, settings.currency, language)} وصافي ربح نحو ${formatCurrency(baselineScen.twelveMonthNetProfit, settings.currency, language)}. وبما أن المسحوبات الشخصية تتجاوز صافي الربح بمقدار ${formatCurrency(Math.abs(monthlyReinvestmentSurplus), settings.currency, language)}/شهر، فقد احتسب النموذج انكماشاً تدريجياً في رأس مال البضاعة ما لم يتم تقليص السحب.`
+        : personalTotalTracked > 0 && profitRetainedPct < 20
+          ? `استناداً إلى ${samples.length} دورات جرد عبر ${dataSpanDays} يوماً: يُقدَّر مسار الـ 12 شهراً بمبيعات نحو ${formatCurrency(baselineScen.twelveMonthRevenue, settings.currency, language)} وصافي ربح نحو ${formatCurrency(baselineScen.twelveMonthNetProfit, settings.currency, language)}. وبما أن المسحوبات الشخصية لا تُبقي داخل المحل سوى ${profitRetainedPct}% من الربح (${formatCurrency(Math.max(0, monthlyReinvestmentSurplus), settings.currency, language)}/شهر)، فقد تم تقييد توقعات التوسع ليعكس القدرة الذاتية الحقيقية للمحل.`
+          : `استناداً إلى ${samples.length} دورات جرد عبر ${dataSpanDays} يوماً، يُقدَّر أن يحقق المشروع خلال الـ 12 شهراً القادمة مبيعات بنحو ${formatCurrency(baselineScen.twelveMonthRevenue, settings.currency, language)} وصافي ربح نحو ${formatCurrency(baselineScen.twelveMonthNetProfit, settings.currency, language)} إذا استمرت الوتيرة الحالية.`
+      : `تقدير استرشادي أولي مبني على الجرد المسجل: المبيعات السنوية المتوقعة ${formatCurrency(baselineScen.twelveMonthRevenue, settings.currency, language)} بصافي ربح ${formatCurrency(baselineScen.twelveMonthNetProfit, settings.currency, language)}. تزداد دقة التوقعات تلقائياً بعد الجرد الثاني.`;
+
+    const histChartPoints: ForecastChartPoint[] = samples.slice(-5).map((s) => ({
+      label: s.label,
+      isProjected: false,
+      monthlyRevenue: roundMoney(s.monthlyRev),
+      monthlyNetProfit: roundMoney(s.monthlyNet),
+      optimisticNetProfit: roundMoney(s.monthlyNet),
+      cautiousNetProfit: roundMoney(s.monthlyNet),
+    }));
+
+    const futureCheckpoints = [2, 4, 6, 8, 10, 12];
+    const futureChartPoints: ForecastChartPoint[] = futureCheckpoints.map((m) => ({
+      label: `+${m} شهر`,
+      isProjected: true,
+      monthlyRevenue: roundMoney(monthlyRevenue * Math.pow(1 + baselineRate / 100, m)),
+      monthlyNetProfit: roundMoney(monthlyNetProfit * Math.pow(1 + (baselineRate * 1.15) / 100, m)),
+      optimisticNetProfit: roundMoney(monthlyNetProfit * Math.pow(1 + (optimisticRate * 1.15) / 100, m)),
+      cautiousNetProfit: roundMoney(monthlyNetProfit * Math.pow(1 + (cautiousRate * 1.15) / 100, m)),
+    }));
+
+    return {
+      hasMultiCycleHistory,
+      cyclesAnalyzedCount: samples.length,
+      dataSpanDays,
+      tierId,
+      tierName,
+      tierIndex,
+      tierDescription,
+      nextTierName,
+      nextTierThreshold,
+      progressToNextTierPct,
+      dailyRevenue,
+      dailyNetProfit,
+      monthlyRevenue,
+      monthlyExpenses,
+      monthlyNetProfit,
+      pendingExpensesTotal,
+      pendingExpensesCount,
+      daysSinceLastInventory: daysSinceLatestInventory,
+      expectedOpenCycleDays,
+      expectedOpenCycleGrossProfit,
+      expectedOpenCycleExpensesBudget,
+      pendingShareOfCycleGrossPct,
+      annualizedRevenue,
+      annualizedGrossProfit,
+      annualizedExpenses,
+      annualizedNetProfit,
+      currentStockCapital,
+      valuationLow,
+      valuationHigh,
+      valuationMultiplier,
+      effectivenessScore,
+      effectivenessVerdict,
+      roiAnnualPct,
+      netMarginPct,
+      grossMarginPct,
+      expenseLoadPct,
+      strongestAsset,
+      mainBottleneck,
+      pillars,
+      personalActiveTotal,
+      personalActiveCount,
+      personalArchivedTotal,
+      personalCyclesCount,
+      personalTotalTracked,
+      personalMonthlyAvg,
+      monthlyReinvestmentSurplus,
+      profitRetainedPct,
+      retentionAlertLevel,
+      retentionAlertTitle,
+      retentionAlertMessage,
+      monthlyGrowthRatePct,
+      trajectoryDirection,
+      trajectoryLabel,
+      trajectorySummary,
+      scenarios,
+      chartPoints: [...histChartPoints, ...futureChartPoints],
+    };
+  }, [sortedReports, currentReport, capitalTurnover, expenses, personalExpenses, personalExpenseCycles, daysSinceLatestInventory, settings.currency, language, t]);
+
   // Filtered items for list view
   const displayItems = useMemo(() => {
     if (!filterQuery) return analyzedItems;
@@ -1735,6 +2534,8 @@ export function useInventoryAnalyticsData({
     supplierPerformanceData,
     multiInventoryTrends,
     capitalTurnover,
+    profitCashFlow,
+    projectEvaluation,
     displayItems,
   };
 }

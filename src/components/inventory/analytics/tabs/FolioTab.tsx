@@ -25,6 +25,8 @@ import {
   SupplierPerformanceData,
   TimeHorizon,
   CapitalTurnoverMetrics,
+  ProfitCashFlowAnalysis,
+  ProjectEvaluationMetrics,
 } from '../types';
 import { FolioChartsPart1 } from '../folio/FolioChartsPart1';
 import { FolioChartsPart2 } from '../folio/FolioChartsPart2';
@@ -37,6 +39,7 @@ import {
   FolioVelocityView,
 } from '../folio/FolioExtraSections';
 import { FolioTurnoverStrip } from '../folio/FolioCapitalTurnoverSection';
+import { FolioProjectEvaluationView } from '../folio/FolioProjectEvaluationView';
 import { FOLIO_THEMES } from '../folio/folioThemes';
 import {
   FolioSourceMode,
@@ -45,6 +48,7 @@ import {
 
 type FolioSideView =
   | 'visual'
+  | 'evaluation'
   | 'diagnostic'
   | 'velocity'
   | 'suppliers'
@@ -83,6 +87,8 @@ interface FolioTabProps {
   dailyPurchases: DayPurchasesGroup[];
   supplierPerformanceData: SupplierPerformanceData;
   capitalTurnover: CapitalTurnoverMetrics | null;
+  profitCashFlow: ProfitCashFlowAnalysis | null;
+  projectEvaluation: ProjectEvaluationMetrics | null;
   onOpenParetoModal: () => void;
   onOpenMarginModal: () => void;
   onOpenCycleExplainer: () => void;
@@ -144,6 +150,12 @@ const SIDE_VIEWS: {
     title: 'سلامة الجرد والتوالف',
     subtitle: 'الفوائض غير المفسرة وخسائر التلف',
   },
+  {
+    id: 'evaluation',
+    num: '07',
+    title: 'تقييم المشروع والمستقبل',
+    subtitle: 'حجم التجارة، الفاعلية، والتوقعات لـ 12 شهراً',
+  },
 ];
 
 export const FolioTab: React.FC<FolioTabProps> = ({
@@ -178,6 +190,8 @@ export const FolioTab: React.FC<FolioTabProps> = ({
   dailyPurchases,
   supplierPerformanceData,
   capitalTurnover,
+  profitCashFlow,
+  projectEvaluation,
   onOpenParetoModal,
   onOpenMarginModal,
   onOpenCycleExplainer,
@@ -252,6 +266,16 @@ export const FolioTab: React.FC<FolioTabProps> = ({
     setTimeout(() => {
       document
         .getElementById('folio-diag-turnover')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const openCashFlowDetails = () => {
+    setSideView('diagnostic');
+    setIsSidePanelOpen(false);
+    setTimeout(() => {
+      document
+        .getElementById('folio-diag-cashflow')
         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 60);
   };
@@ -713,9 +737,11 @@ export const FolioTab: React.FC<FolioTabProps> = ({
 
             <FolioTurnoverStrip
               turnover={capitalTurnover}
+              profitCashFlow={profitCashFlow}
               theme={activeTheme}
               settings={settings}
               onOpenDetails={openTurnoverDetails}
+              onOpenCashFlowDetails={openCashFlowDetails}
             />
 
             <FolioChartsPart1
@@ -731,6 +757,14 @@ export const FolioTab: React.FC<FolioTabProps> = ({
           </>
         )}
 
+        {sideView === 'evaluation' && (
+          <FolioProjectEvaluationView
+            evaluation={projectEvaluation}
+            theme={activeTheme}
+            settings={settings}
+          />
+        )}
+
         {sideView === 'diagnostic' && (
           <FolioDiagnosticView
             theme={activeTheme}
@@ -739,6 +773,7 @@ export const FolioTab: React.FC<FolioTabProps> = ({
             storeHealthDiagnostic={storeHealthDiagnostic}
             macroStrategicDiagnostic={macroStrategicDiagnostic}
             capitalTurnover={capitalTurnover}
+            profitCashFlow={profitCashFlow}
             cycleHighlights={cycleHighlights}
             marketDebtsStats={marketDebtsStats}
             paretoProfitAnalysis={paretoProfitAnalysis}

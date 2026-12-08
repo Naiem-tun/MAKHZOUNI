@@ -11,6 +11,9 @@ export const InventoryAnalytics: React.FC<InventoryAnalyticsProps> = ({
   supplierTransactions = [],
   suppliers = [],
   debts = [],
+  expenses = [],
+  personalExpenses = [],
+  personalExpenseCycles = [],
   settings,
 }) => {
   const [timeHorizon, setTimeHorizon] = useState<TimeHorizon>('cycle');
@@ -45,6 +48,8 @@ export const InventoryAnalytics: React.FC<InventoryAnalyticsProps> = ({
     supplierPerformanceData,
     multiInventoryTrends,
     capitalTurnover,
+    profitCashFlow,
+    projectEvaluation,
   } = useInventoryAnalyticsData({
     inventoryReports,
     products,
@@ -52,6 +57,9 @@ export const InventoryAnalytics: React.FC<InventoryAnalyticsProps> = ({
     supplierTransactions,
     suppliers,
     debts,
+    expenses,
+    personalExpenses,
+    personalExpenseCycles,
     settings,
     timeHorizon,
     selectedReportIndex,
@@ -95,6 +103,8 @@ export const InventoryAnalytics: React.FC<InventoryAnalyticsProps> = ({
         dailyPurchases={dailyPurchases}
         supplierPerformanceData={supplierPerformanceData}
         capitalTurnover={capitalTurnover}
+        profitCashFlow={profitCashFlow}
+        projectEvaluation={projectEvaluation}
         onOpenParetoModal={() => setShowParetoModal(true)}
         onOpenMarginModal={() => setShowMarginSqueezeModal(true)}
         onOpenCycleExplainer={() => setShowCycleExplainer(true)}

@@ -206,6 +206,20 @@ export interface PersonalExpense {
   amount: number;
   date: any;
   createdAt?: any;
+  archived?: boolean;
+  archivedAt?: any;
+  cycleId?: string;
+  cycleName?: string;
+}
+
+export interface PersonalExpenseCycle {
+  id?: string;
+  name: string;
+  startDate: any;
+  endDate: any;
+  totalAmount: number;
+  count: number;
+  createdAt: any;
 }
 
 export interface MonitoredProductHistory {
