@@ -73,9 +73,13 @@ export const FolioProjectEvaluationView: React.FC<
     );
 
     const sim12Revenue = baselineScenario.twelveMonthRevenue * salesFactor;
+    const base12GrossProfit =
+      baselineScenario.twelveMonthRevenue * baseGrossMarginRatio;
     const sim12GrossProfit = sim12Revenue * simGrossMarginRatio;
-    const sim12Expenses = evaluation.annualizedExpenses * expenseFactor;
-    const sim12NetProfit = sim12GrossProfit - sim12Expenses;
+    const grossDelta = sim12GrossProfit - base12GrossProfit;
+    const expenseDelta = evaluation.annualizedExpenses * (expenseFactor - 1);
+    const sim12NetProfit =
+      baselineScenario.twelveMonthNetProfit + grossDelta - expenseDelta;
 
     const sim12PersonalDraw =
       evaluation.personalMonthlyAvg * 12 * (1 + personalDrawDeltaPct / 100);
