@@ -3,7 +3,7 @@ import { Package } from 'lucide-react';
 import { useCategories, categoryIcons } from '../../hooks/useCategories';
 import { cn } from '../../lib/utils';
 
-export const ProductIcon = ({ category: catName, className }: { category?: string, className?: string }) => {
+export const ProductIcon = React.memo(({ category: catName, className }: { category?: string, className?: string }) => {
   const { categories } = useCategories();
   const category = categories.find(c => c.name === catName);
   const iconName = category?.icon || 'Package';
@@ -17,4 +17,4 @@ export const ProductIcon = ({ category: catName, className }: { category?: strin
       <Icon size={16} />
     </div>
   );
-};
+});

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppContext } from '../AppContext';
 import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, serverTimestamp, writeBatch, increment, Timestamp } from 'firebase/firestore';
@@ -112,21 +112,30 @@ export default function Products() {
     setModalConfig({ show: true, message, type: 'confirm', onConfirm });
   };
 
+  const cacheWriteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
-    if (!user) return;
-    const path = `users/${user.uid}/products`;
+    const uid = user?.uid;
+    if (!uid) return;
+    const path = `users/${uid}/products`;
     const q = collection(db, path);
-    return onSnapshot(q, (snap) => {
+    const unsub = onSnapshot(q, (snap) => {
       const fetchedProducts = snap.docs.map(doc => sanitizeProduct({ id: doc.id, ...doc.data() } as Product));
       setProducts(fetchedProducts);
-      localStorage.setItem(`products_cache_${user.uid}`, JSON.stringify(fetchedProducts));
       setLoading(false);
       setIsDataLoaded(true);
       setError(null);
+
+      if (cacheWriteTimerRef.current) clearTimeout(cacheWriteTimerRef.current);
+      cacheWriteTimerRef.current = setTimeout(() => {
+        try {
+          localStorage.setItem(`products_cache_${uid}`, JSON.stringify(fetchedProducts));
+        } catch {}
+      }, 250);
     }, (err) => {
       setLoading(false);
       setIsDataLoaded(true);
-      const hasCachedData = !!localStorage.getItem(`products_cache_${user.uid}`);
+      const hasCachedData = !!localStorage.getItem(`products_cache_${uid}`);
       if (hasCachedData) {
         setError('أنت تتصفح في وضع عدم الاتصال. البيانات المعروضة هي نسخة مخبأة قد لا تكون الأحدث.');
       } else {
@@ -134,7 +143,12 @@ export default function Products() {
       }
       handleFirestoreError(err, OperationType.LIST, path);
     });
-  }, [user, setIsDataLoaded]);
+
+    return () => {
+      if (cacheWriteTimerRef.current) clearTimeout(cacheWriteTimerRef.current);
+      unsub();
+    };
+  }, [user?.uid, setIsDataLoaded]);
 
   // Reset to first page on search or filter change
   useEffect(() => {
@@ -159,104 +173,103 @@ export default function Products() {
   };
 
   const performQuantitySave = async (numBoxes: number, extraPieces: number, boxPrice: number, piecePrice: number) => {
-    if (!user || !quantityProduct) return;
+    const uid = user?.uid;
+    const targetProduct = quantityProduct;
+    if (!uid || !targetProduct) return;
 
-    const addedQty = cleanQuantity((numBoxes * (quantityProduct.piecesPerBox || 1)) + extraPieces);
-    const newQty = cleanQuantity((quantityProduct.quantity || 0) + addedQty);
+    const addedQty = cleanQuantity((numBoxes * (targetProduct.piecesPerBox || 1)) + extraPieces);
+    const purchaseAmount = Number(((numBoxes * boxPrice) + (extraPieces * piecePrice)).toFixed(3));
+    const supplierSnapshot = activeSupplier;
 
-    try {
-      // Find if this product is monitored
-      const monitoredQ = query(
-        collection(db, `users/${user.uid}/monitored_products`),
-        where('productId', '==', quantityProduct.id)
-      );
-      const monitoredSnap = await getDocs(monitoredQ);
+    const productRef = doc(db, `users/${uid}/products/${targetProduct.id}`);
+    const purchasesPath = `users/${uid}/purchases`;
+    const purchaseRef = doc(collection(db, purchasesPath));
 
-      const purchaseAmount = Number(((numBoxes * boxPrice) + (extraPieces * piecePrice)).toFixed(3));
-      
-      const batch = writeBatch(db);
-      const productRef = doc(db, `users/${user.uid}/products/${quantityProduct.id}`);
-      const purchasesPath = `users/${user.uid}/purchases`;
-      const purchaseRef = doc(collection(db, purchasesPath));
+    const previousPrice = Number(targetProduct.purchasePrice || targetProduct.costPrice || 0);
+    const impact = calculatePurchaseImpact(addedQty, piecePrice, previousPrice);
+    const currentPosQty = cleanQuantity(targetProduct.posQuantity !== undefined ? targetProduct.posQuantity : targetProduct.quantity);
 
-      const previousPrice = Number(quantityProduct.purchasePrice || quantityProduct.costPrice || 0);
-      const impact = calculatePurchaseImpact(addedQty, piecePrice, previousPrice);
-
-      // Record the purchase transaction
-      batch.set(purchaseRef, {
-        productId: quantityProduct.id,
-        productName: quantityProduct.name,
-        barcode: quantityProduct.barcode || quantityProduct.barcode2 || '',
-        qtyAdded: addedQty,
-        amount: purchaseAmount,
-        price: piecePrice,
-        previousPrice: previousPrice > 0 ? previousPrice : null,
-        priceHikeImpact: impact,
-        boxPrice: boxPrice,
-        numBoxes,
-        extraPieces,
-        piecesPerBox: quantityProduct.piecesPerBox || 1,
-        supplierId: activeSupplier?.id || null,
-        supplierName: activeSupplier?.name || null,
-        date: Timestamp.now(),
-      });
-
-      if (impact > 0) {
-        const counterRef = doc(db, PRICE_HIKE_COUNTER_DOC_PATH(user.uid));
-        batch.set(counterRef, { currentAmount: increment(impact), lastUpdated: serverTimestamp() }, { merge: true });
-      }
-
-      // Update product stock
-      const currentPosQty = cleanQuantity(quantityProduct.posQuantity !== undefined ? quantityProduct.posQuantity : quantityProduct.quantity);
-      batch.update(productRef, {
-        quantity: increment(addedQty),
-        posQuantity: cleanQuantity(currentPosQty + addedQty),
-        purchasePrice: parseFloat((piecePrice || 0).toFixed(3)),
-        boxPurchasePrice: parseFloat((boxPrice || 0).toFixed(3)),
-        updatedAt: serverTimestamp(),
-      });
-
-      // Update session total if active
-      if (activeSupplier) {
-        setActiveSupplier(prev => prev ? { ...prev, sessionTotal: (prev.sessionTotal || 0) + purchaseAmount } : null);
-      }
-
-      // Update monitored product if exists
-      if (!monitoredSnap.empty) {
-        monitoredSnap.forEach((docSnap) => {
-          const monitoredData = docSnap.data();
-          const newHistory = [
-            ...(monitoredData.history || []),
-            {
-              date: new Date(),
-              quantity: (monitoredData.currentQuantity || 0) + addedQty,
-              type: 'purchase',
-              addedQuantity: addedQty,
-              note: 'شراء كمية جديدة'
-            }
-          ];
-          batch.update(doc(db, `users/${user.uid}/monitored_products`, docSnap.id), {
-            currentQuantity: increment(addedQty),
-            history: newHistory
-          });
-        });
-      }
-
-      // Fire and forget to prevent UI blocking when offline
-      syncTracker.track(batch.commit()).catch(err => {
-         console.error("Sync deferred or failed:", err);
-      });
-
-      logAudit('update', 'product', quantityProduct.id!, quantityProduct.name, `إضافة كمية: ${addedQty}`);
-
-      // UI feedback: close modal and show toast immediately
-      setIsQuantityModalOpen(false);
-      setQuantityProduct(null);
-      showToast(t('stock_updated_success'), 'success');
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}/products`);
-      throw err; // throw error so the modal knows transaction failed and resets isSaving state
+    // Update session total & close modal immediately for zero-lag UI
+    if (supplierSnapshot) {
+      setActiveSupplier(prev => prev ? { ...prev, sessionTotal: (prev.sessionTotal || 0) + purchaseAmount } : null);
     }
+    setIsQuantityModalOpen(false);
+    setQuantityProduct(null);
+    showToast(t('stock_updated_success'), 'success');
+
+    logAudit('update', 'product', targetProduct.id!, targetProduct.name, `إضافة كمية: ${addedQty}`);
+
+    // Run monitored_products lookup & batch commit in the background via syncTracker
+    syncTracker.track((async () => {
+      try {
+        const batch = writeBatch(db);
+
+        batch.set(purchaseRef, {
+          productId: targetProduct.id,
+          productName: targetProduct.name,
+          barcode: targetProduct.barcode || targetProduct.barcode2 || '',
+          qtyAdded: addedQty,
+          amount: purchaseAmount,
+          price: piecePrice,
+          previousPrice: previousPrice > 0 ? previousPrice : null,
+          priceHikeImpact: impact,
+          boxPrice: boxPrice,
+          numBoxes,
+          extraPieces,
+          piecesPerBox: targetProduct.piecesPerBox || 1,
+          supplierId: supplierSnapshot?.id || null,
+          supplierName: supplierSnapshot?.name || null,
+          date: Timestamp.now(),
+        });
+
+        if (impact > 0) {
+          const counterRef = doc(db, PRICE_HIKE_COUNTER_DOC_PATH(uid));
+          batch.set(counterRef, { currentAmount: increment(impact), lastUpdated: serverTimestamp() }, { merge: true });
+        }
+
+        batch.update(productRef, {
+          quantity: increment(addedQty),
+          posQuantity: cleanQuantity(currentPosQty + addedQty),
+          purchasePrice: parseFloat((piecePrice || 0).toFixed(3)),
+          boxPurchasePrice: parseFloat((boxPrice || 0).toFixed(3)),
+          updatedAt: serverTimestamp(),
+        });
+
+        try {
+          const monitoredQ = query(
+            collection(db, `users/${uid}/monitored_products`),
+            where('productId', '==', targetProduct.id)
+          );
+          const monitoredSnap = await getDocs(monitoredQ);
+          if (!monitoredSnap.empty) {
+            monitoredSnap.forEach((docSnap) => {
+              const monitoredData = docSnap.data();
+              const newHistory = [
+                ...(monitoredData.history || []),
+                {
+                  date: new Date(),
+                  quantity: (monitoredData.currentQuantity || 0) + addedQty,
+                  type: 'purchase',
+                  addedQuantity: addedQty,
+                  note: 'شراء كمية جديدة'
+                }
+              ];
+              batch.update(doc(db, `users/${uid}/monitored_products`, docSnap.id), {
+                currentQuantity: increment(addedQty),
+                history: newHistory
+              });
+            });
+          }
+        } catch (monitoredErr) {
+          console.warn("Monitored product check skipped:", monitoredErr);
+        }
+
+        await batch.commit();
+      } catch (err) {
+        console.error("Sync deferred or failed:", err);
+        handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/products`);
+      }
+    })());
   };
 
   const handleSaveProduct = async (productData: any, imageFile?: File | Blob | null, imageRemoved?: boolean) => {
@@ -423,26 +436,7 @@ export default function Products() {
     }
   };
 
-  const fetchLastPurchase = async (productId: string) => {
-    if (!user) return null;
-    try {
-      const q = query(
-        collection(db, `users/${user.uid}/purchases`),
-        where('productId', '==', productId),
-        orderBy('date', 'desc'),
-        limit(1)
-      );
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        return snap.docs[0].data();
-      }
-    } catch (err) {
-      console.warn("Failed to fetch last purchase:", err);
-    }
-    return null;
-  };
-
-  const handleProductChoice = async (product: Product) => {
+  const handleProductChoice = useCallback((product: Product) => {
     // Update search term so the product is visible in the list behind the modal
     if (product.barcode) {
       setSearchTerm(product.barcode);
@@ -486,12 +480,11 @@ export default function Products() {
         showToast('يجب فتح حصة مورد أولاً لإضافة المشتريات', 'error');
         return;
       }
+      setLastPurchaseInfo(null);
       setQuantityProduct(product);
-      const lastP = await fetchLastPurchase(product.id!);
-      setLastPurchaseInfo(lastP);
       setIsQuantityModalOpen(true);
     }
-  };
+  }, [showBoxInfo, products, settings.requireSupplierSession, activeSupplier, showToast]);
 
   const handleScan = async (decodedText: string) => {
     setIsScannerOpen(false);
@@ -584,6 +577,25 @@ export default function Products() {
     (currentPage - 1) * ITEMS_PER_PAGE,
     currentPage * ITEMS_PER_PAGE
   );
+
+  const handleEditProduct = useCallback((product: Product) => {
+    setEditingProduct(product);
+    setIsModalOpen(true);
+  }, []);
+
+  const handleOpenAddQuantity = useCallback((product: Product) => {
+    setQuantityProduct(product);
+    setIsQuantityModalOpen(true);
+  }, []);
+
+  const handleCardClick = useCallback((product: Product) => {
+    if (showBoxInfo) {
+      handleProductChoice(product);
+    } else {
+      setEditingProduct(product);
+      setIsModalOpen(true);
+    }
+  }, [showBoxInfo, handleProductChoice]);
 
   useEffect(() => {
     const productHandler = () => {
@@ -717,22 +729,9 @@ export default function Products() {
             products={paginatedProducts}
             showBoxInfo={showBoxInfo}
             showPosStock={showPosStock}
-            onEdit={(product) => {
-              setEditingProduct(product);
-              setIsModalOpen(true);
-            }}
-            onAddQuantity={(product) => {
-              setQuantityProduct(product);
-              setIsQuantityModalOpen(true);
-            }}
-            onCardClick={(product) => {
-              if (showBoxInfo) {
-                handleProductChoice(product);
-              } else {
-                setEditingProduct(product);
-                setIsModalOpen(true);
-              }
-            }}
+            onEdit={handleEditProduct}
+            onAddQuantity={handleOpenAddQuantity}
+            onCardClick={handleCardClick}
             theme={theme}
           />
         )}
@@ -751,16 +750,18 @@ export default function Products() {
         onConfirm={handleDelete}
       />
 
-      <AddQuantityModal
-        product={quantityProduct}
-        isOpen={isQuantityModalOpen}
-        onClose={() => {
-          setIsQuantityModalOpen(false);
-          setLastPurchaseInfo(null);
-        }}
-        onConfirm={performQuantitySave}
-        lastPurchase={lastPurchaseInfo}
-      />
+      {isQuantityModalOpen && (
+        <AddQuantityModal
+          product={quantityProduct}
+          isOpen={isQuantityModalOpen}
+          onClose={() => {
+            setIsQuantityModalOpen(false);
+            setLastPurchaseInfo(null);
+          }}
+          onConfirm={performQuantitySave}
+          lastPurchase={lastPurchaseInfo}
+        />
+      )}
 
       {isModalOpen && (
         <ProductEditModal
@@ -849,15 +850,17 @@ export default function Products() {
         onCancel={() => setModalConfig(prev => ({ ...prev, show: false }))}
       />
 
-      <PriceAuditModal
-        isOpen={isPriceAuditModalOpen}
-        onClose={() => setIsPriceAuditModalOpen(false)}
-        products={products}
-        onOpenProductEdit={(product) => {
-          setEditingProduct(product);
-          setIsModalOpen(true);
-        }}
-      />
+      {isPriceAuditModalOpen && (
+        <PriceAuditModal
+          isOpen={isPriceAuditModalOpen}
+          onClose={() => setIsPriceAuditModalOpen(false)}
+          products={products}
+          onOpenProductEdit={(product) => {
+            setEditingProduct(product);
+            setIsModalOpen(true);
+          }}
+        />
+      )}
     </div>
   );
 }

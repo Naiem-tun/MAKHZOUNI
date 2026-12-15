@@ -48,7 +48,7 @@ export default function InvoiceCalculator() {
   });
 
   useEffect(() => {
-    if (!user) return;
+    if (!user?.uid) return;
     const path = `users/${user.uid}/products`;
     const q = collection(db, path);
     return onSnapshot(
@@ -56,13 +56,12 @@ export default function InvoiceCalculator() {
       (snap) => {
         const fetchedProducts = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() } as Product));
         setProducts(fetchedProducts);
-        localStorage.setItem(`products_cache_${user.uid}`, JSON.stringify(fetchedProducts));
       },
       (error) => {
         console.error(error);
       },
     );
-  }, [user]);
+  }, [user?.uid]);
 
   const [inputText, setInputText] = useState('');
   const [suggestions, setSuggestions] = useState<any[]>([]);

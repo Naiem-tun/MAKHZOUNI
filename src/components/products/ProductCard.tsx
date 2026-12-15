@@ -22,7 +22,7 @@ interface ProductCardProps {
   theme?: FolioTheme;
 }
 
-const ProductIcon = ({
+const ProductIcon = React.memo(({
   product,
   theme,
 }: {
@@ -63,9 +63,9 @@ const ProductIcon = ({
       <Icon size={16} />
     </div>
   );
-};
+});
 
-export const ProductCard: React.FC<ProductCardProps> = ({
+export const ProductCard: React.FC<ProductCardProps> = React.memo(({
   product,
   showBoxInfo,
   showPosStock,
@@ -304,4 +304,4 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       </motion.div>
     </div>
   );
-};
+});

@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useAppContext } from '../AppContext';
 import { 
   Package, Cookie, Coffee, Milk, Apple, Trash2, Zap, LayoutList, 
@@ -59,12 +60,14 @@ export const defaultCategories = [
 
 export function useCategories() {
   const { settings, categories } = useAppContext();
+  const deletedCategories = settings.deletedCategories;
 
-  const activeDefaultCategories = defaultCategories.filter(
-    c => !(settings.deletedCategories || []).includes(c.id)
-  );
-
-  const allCategories = [...categories, ...activeDefaultCategories];
+  const allCategories = useMemo(() => {
+    const activeDefaultCategories = defaultCategories.filter(
+      (c) => !(deletedCategories || []).includes(c.id)
+    );
+    return [...categories, ...activeDefaultCategories];
+  }, [categories, deletedCategories]);
 
   return { categories: allCategories, customCategories: categories, loading: false };
 }

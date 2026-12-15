@@ -163,99 +163,142 @@ export default function Inventory() {
     return Object.values(groups);
   }, [products]);
 
-  const priceHikeCalculation = useMemo(() => {
-    if (!groupedProducts || groupedProducts.length === 0) return null;
+  // Computed lazily on Save or Excel Compare — NEVER on every quantity keystroke
+  const computePriceHikeEvaluation = useCallback(
+    (currentInventory: Record<string, number>) => {
+      if (!groupedProducts || groupedProducts.length === 0) return null;
 
-    const lastJardTime = latestReport ? safeParseDate(latestReport.date).getTime() : 0;
-    
-    // 1. Filter purchases since last Jard timestamp strictly
-    const periodPurchases = allPurchases.filter(p => {
-      const pTime = safeParseDate(p.date).getTime();
-      return pTime > lastJardTime;
-    });
+      const lastJardTime = latestReport ? safeParseDate(latestReport.date).getTime() : 0;
 
-    // 2. Build map of previous report items for opening balance
-    const reportItemsMap = new Map<string, any>();
-    let hasEstimatedOpening = false;
+      // 1. Pre-index period purchases once in O(N_purchases) instead of O(N_products * N_purchases)
+      const byBarcode = new Map<string, any[]>();
+      const byProductId = new Map<string, any[]>();
+      const byName = new Map<string, any[]>();
 
-    if (latestReport && Array.isArray(latestReport.items)) {
-      latestReport.items.forEach((it: any) => {
-        const barcodeKey = (it.barcode || '').trim().toLowerCase();
-        const nameKey = (it.productName || '').trim().toLowerCase();
-        if (barcodeKey) reportItemsMap.set(barcodeKey, it);
-        if (nameKey) reportItemsMap.set(nameKey, it);
-      });
-    } else {
-      hasEstimatedOpening = true;
-    }
+      for (let i = 0; i < allPurchases.length; i++) {
+        const p = allPurchases[i];
+        const pTime = safeParseDate(p.date).getTime();
+        if (pTime <= lastJardTime) continue;
 
-    const evaluatedResults: EvaluatedItemResult[] = [];
-
-    groupedProducts.forEach((group: any) => {
-      const actualQty = inventoryData[group.id];
-      const groupFinalQty = actualQty !== undefined ? Number(actualQty) : Number(group.quantity || 0);
-
-      const barcodeKey = (group.barcode || '').trim().toLowerCase();
-      const nameKey = (group.name || '').trim().toLowerCase();
-      
-      let matchedReportItem = barcodeKey ? reportItemsMap.get(barcodeKey) : null;
-      let matchType: 'barcode' | 'id' | 'name' = 'barcode';
-
-      if (!matchedReportItem && nameKey) {
-        matchedReportItem = reportItemsMap.get(nameKey);
-        matchType = 'name';
+        const bKey = (p.barcode || '').trim();
+        if (bKey) {
+          let list = byBarcode.get(bKey);
+          if (!list) { list = []; byBarcode.set(bKey, list); }
+          list.push(p);
+        }
+        if (p.productId) {
+          let list = byProductId.get(p.productId);
+          if (!list) { list = []; byProductId.set(p.productId, list); }
+          list.push(p);
+        }
+        const nKey = (p.productName || '').trim().toLowerCase();
+        if (nKey) {
+          let list = byName.get(nKey);
+          if (!list) { list = []; byName.set(nKey, list); }
+          list.push(p);
+        }
       }
 
-      let openingLayers: InventoryLayer[] = [];
-      if (matchedReportItem?.remainingLayers && Array.isArray(matchedReportItem.remainingLayers) && matchedReportItem.remainingLayers.length > 0) {
-        openingLayers = matchedReportItem.remainingLayers;
-      } else if (matchedReportItem) {
-        openingLayers = [{
-          qty: cleanQuantity(matchedReportItem.quantityAfter || 0),
-          cost: roundMoney(matchedReportItem.purchasePrice || group.purchasePrice || 0)
-        }];
-        hasEstimatedOpening = true;
+      // 2. Build map of previous report items for opening balance
+      const reportItemsMap = new Map<string, any>();
+      let hasEstimatedOpening = false;
+
+      if (latestReport && Array.isArray(latestReport.items)) {
+        latestReport.items.forEach((it: any) => {
+          const barcodeKey = (it.barcode || '').trim().toLowerCase();
+          const nameKey = (it.productName || '').trim().toLowerCase();
+          if (barcodeKey) reportItemsMap.set(barcodeKey, it);
+          if (nameKey) reportItemsMap.set(nameKey, it);
+        });
       } else {
-        openingLayers = [{
-          qty: cleanQuantity(group.quantity || 0),
-          cost: roundMoney(group.purchasePrice || 0)
-        }];
         hasEstimatedOpening = true;
       }
 
-      // Filter period purchases for this group
-      const groupOriginalIds = new Set(group.originalProducts?.map((p: any) => p.id) || [group.id]);
-      const groupPurchases = periodPurchases.filter(p => {
-        if (group.barcode && p.barcode && p.barcode.trim() === group.barcode.trim()) return true;
-        if (p.productId && groupOriginalIds.has(p.productId)) return true;
-        if (p.productName && p.productName.trim().toLowerCase() === nameKey) return true;
-        return false;
+      const evaluatedResults: EvaluatedItemResult[] = [];
+
+      groupedProducts.forEach((group: any) => {
+        const actualQty = currentInventory[group.id];
+        const groupFinalQty = actualQty !== undefined ? Number(actualQty) : Number(group.quantity || 0);
+
+        const barcodeTrimmed = (group.barcode || '').trim();
+        const barcodeKey = barcodeTrimmed.toLowerCase();
+        const nameKey = (group.name || '').trim().toLowerCase();
+
+        let matchedReportItem = barcodeKey ? reportItemsMap.get(barcodeKey) : null;
+        let matchType: 'barcode' | 'id' | 'name' = 'barcode';
+
+        if (!matchedReportItem && nameKey) {
+          matchedReportItem = reportItemsMap.get(nameKey);
+          matchType = 'name';
+        }
+
+        let openingLayers: InventoryLayer[] = [];
+        if (matchedReportItem?.remainingLayers && Array.isArray(matchedReportItem.remainingLayers) && matchedReportItem.remainingLayers.length > 0) {
+          openingLayers = matchedReportItem.remainingLayers;
+        } else if (matchedReportItem) {
+          openingLayers = [{
+            qty: cleanQuantity(matchedReportItem.quantityAfter || 0),
+            cost: roundMoney(matchedReportItem.purchasePrice || group.purchasePrice || 0)
+          }];
+          hasEstimatedOpening = true;
+        } else {
+          openingLayers = [{
+            qty: cleanQuantity(group.quantity || 0),
+            cost: roundMoney(group.purchasePrice || 0)
+          }];
+          hasEstimatedOpening = true;
+        }
+
+        // O(1) lookup & dedupe of period purchases for this group
+        const seenPurchaseIds = new Set<string>();
+        const groupPurchases: any[] = [];
+        const addMatches = (arr?: any[]) => {
+          if (!arr) return;
+          for (let j = 0; j < arr.length; j++) {
+            const p = arr[j];
+            const pid = p.id || `${p.productId}_${p.date?.seconds || j}`;
+            if (!seenPurchaseIds.has(pid)) {
+              seenPurchaseIds.add(pid);
+              groupPurchases.push(p);
+            }
+          }
+        };
+        if (barcodeTrimmed) addMatches(byBarcode.get(barcodeTrimmed));
+        if (group.originalProducts?.length) {
+          group.originalProducts.forEach((orig: any) => {
+            if (orig.id) addMatches(byProductId.get(orig.id));
+          });
+        } else if (group.id) {
+          addMatches(byProductId.get(group.id));
+        }
+        if (nameKey) addMatches(byName.get(nameKey));
+
+        const evalResult = evaluateItemPriceHike({
+          productId: group.id,
+          productName: group.name,
+          barcode: group.barcode || '',
+          openingLayers,
+          periodPurchases: groupPurchases,
+          quantityBefore: Number(group.quantity || 0),
+          quantityAfter: groupFinalQty,
+          sellingPrice: Number(group.sellingPrice || 0),
+          fallbackPurchasePrice: Number(group.purchasePrice || 0),
+          matchType
+        });
+
+        evaluatedResults.push(evalResult);
       });
 
-      const evalResult = evaluateItemPriceHike({
-        productId: group.id,
-        productName: group.name,
-        barcode: group.barcode || '',
-        openingLayers,
-        periodPurchases: groupPurchases,
-        quantityBefore: Number(group.quantity || 0),
-        quantityAfter: groupFinalQty,
-        sellingPrice: Number(group.sellingPrice || 0),
-        fallbackPurchasePrice: Number(group.purchasePrice || 0),
-        matchType
-      });
+      const summary = calculatePriceHikeSummary(
+        evaluatedResults,
+        activeCounterAmount,
+        hasEstimatedOpening
+      );
 
-      evaluatedResults.push(evalResult);
-    });
-
-    const summary = calculatePriceHikeSummary(
-      evaluatedResults,
-      activeCounterAmount,
-      hasEstimatedOpening
-    );
-
-    return { evaluatedResults, summary };
-  }, [groupedProducts, inventoryData, latestReport, allPurchases, activeCounterAmount]);
+      return { evaluatedResults, summary };
+    },
+    [groupedProducts, latestReport, allPurchases, activeCounterAmount]
+  );
 
   const ITEMS_PER_PAGE = 20;
 
@@ -345,20 +388,60 @@ export default function Inventory() {
     }
   };
   
-  // Persistence: Save inventory data to localStorage
+  // Persistence: Debounced save to localStorage so typing digits never blocks UI frames
+  const latestInventoryDataRef = useRef(inventoryData);
+  latestInventoryDataRef.current = inventoryData;
+  const latestCheckedProductsRef = useRef(checkedProducts);
+  latestCheckedProductsRef.current = checkedProducts;
+
   useEffect(() => {
-    localStorage.setItem('current_inventory_data', JSON.stringify(inventoryData));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem('current_inventory_data', JSON.stringify(inventoryData));
+      } catch {}
+    }, 350);
+    return () => clearTimeout(timer);
   }, [inventoryData]);
 
   useEffect(() => {
-    localStorage.setItem('checked_inventory_products', JSON.stringify(checkedProducts));
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem('checked_inventory_products', JSON.stringify(checkedProducts));
+      } catch {}
+    }, 350);
+    return () => clearTimeout(timer);
   }, [checkedProducts]);
+
+  useEffect(() => {
+    const flushDrafts = () => {
+      try {
+        localStorage.setItem('current_inventory_data', JSON.stringify(latestInventoryDataRef.current));
+        localStorage.setItem('checked_inventory_products', JSON.stringify(latestCheckedProductsRef.current));
+      } catch {}
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushDrafts();
+      }
+    };
+    window.addEventListener('pagehide', flushDrafts);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushDrafts);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      flushDrafts();
+    };
+  }, []);
 
   const toggleChecked = useCallback((id: string) => {
     setCheckedProducts(prev => ({ ...prev, [id]: !prev[id] }));
   }, []);
 
   const getDraftItems = useCallback(() => {
+    const hikeEval = computePriceHikeEvaluation(inventoryData);
+    const evalMap = new Map<string, EvaluatedItemResult>();
+    hikeEval?.evaluatedResults?.forEach((r) => evalMap.set(r.productId, r));
+
     return groupedProducts.map(group => {
       const actualQty = inventoryData[group.id];
       const finalQty = actualQty !== undefined ? Number(actualQty) : Number(group.quantity || 0);
@@ -372,7 +455,7 @@ export default function Inventory() {
       const surplusQuantity = isSurplus ? Math.abs(sold) : 0;
       const surplusCostValue = isSurplus ? roundMoney(surplusQuantity * purchasePrice) : 0;
 
-      const evalItem = priceHikeCalculation?.evaluatedResults.find(r => r.productId === group.id);
+      const evalItem = evalMap.get(group.id);
 
       return {
         productName: group.name || '', 
@@ -399,7 +482,7 @@ export default function Inventory() {
         matchType: evalItem?.matchType || 'barcode'
       };
     });
-  }, [groupedProducts, inventoryData, priceHikeCalculation]);
+  }, [groupedProducts, inventoryData, computePriceHikeEvaluation]);
 
   const handleClearInventory = () => {
     if (Object.keys(inventoryData).length === 0 && Object.keys(checkedProducts).length === 0) return;
@@ -482,7 +565,7 @@ export default function Inventory() {
   };
 
   useEffect(() => {
-    if (!user) return;
+    if (!user?.uid) return;
     fetchHistory();
 
     const purchasesPath = `users/${user.uid}/purchases`;
@@ -503,7 +586,7 @@ export default function Inventory() {
       unsubPurchases();
       unsubCounter();
     };
-  }, [user]);
+  }, [user?.uid]);
 
   useEffect(() => {
     if (showHistoryModal) {
@@ -513,7 +596,7 @@ export default function Inventory() {
 
   // Real-time fetch from Firebase
   useEffect(() => {
-    if (!user) return;
+    if (!user?.uid) return;
     
     const productsPath = `users/${user.uid}/products`;
     const q = collection(db, productsPath);
@@ -521,7 +604,6 @@ export default function Inventory() {
     const unsubscribe = onSnapshot(q, (snapshot) => {
       const prods = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       setProducts(prods);
-      localStorage.setItem(`products_cache_${user.uid}`, JSON.stringify(prods));
       setLoading(false);
     }, (error) => {
       console.error("Fetch products failed:", error);
@@ -529,7 +611,7 @@ export default function Inventory() {
     });
 
     return () => unsubscribe();
-  }, [user]);
+  }, [user?.uid]);
 
   // Reset to first page on search or filter change
   useEffect(() => {
@@ -589,7 +671,7 @@ export default function Inventory() {
     if (!groupedProducts || groupedProducts.length === 0) return 0;
     const completed = Object.keys(inventoryData).length;
     return Math.round((completed / groupedProducts.length) * 100);
-  }, [products, inventoryData]);
+  }, [groupedProducts, inventoryData]);
 
   const getCountBreakdown = (total: number, piecesPerBox: number) => {
     if (!total || total <= 0) return null;
@@ -659,6 +741,10 @@ export default function Inventory() {
         const surplusDetails: string[] = [];
         const items: any[] = [];
 
+        const hikeEval = computePriceHikeEvaluation(inventoryData);
+        const evalMap = new Map<string, EvaluatedItemResult>();
+        hikeEval?.evaluatedResults?.forEach((r) => evalMap.set(r.productId, r));
+
         // Process grouped products
         groupedProducts.forEach(group => {
           const actualQty = inventoryData[group.id];
@@ -707,7 +793,7 @@ export default function Inventory() {
             surplusDetails.push(`${group.name}: المسجل (${group.quantity || 0}) -> الفعلي (${groupFinalQty}) [زيادة غير مفسرة: +${surplusQuantity} بقيمة تكلفة ${surplusCostValue}]`);
           }
           
-          const evalItem = priceHikeCalculation?.evaluatedResults?.find(r => r.productId === group.id);
+          const evalItem = evalMap.get(group.id);
           items.push({ 
             productName: group.name || '', 
             category: group.category || '',
@@ -1612,19 +1698,23 @@ export default function Inventory() {
         tabId="inventory"
       />
       
-      <InventoryCompareModal 
-        show={showCompareModal}
-        onClose={() => setShowCompareModal(false)}
-        currentReportItems={getDraftItems()}
-        products={products}
-      />
+      {showCompareModal && (
+        <InventoryCompareModal 
+          show={showCompareModal}
+          onClose={() => setShowCompareModal(false)}
+          currentReportItems={getDraftItems()}
+          products={products}
+        />
+      )}
 
-      <InventoryPrintModal 
-        show={showPrintModal}
-        onClose={() => setShowPrintModal(false)}
-        products={groupedProducts}
-        categories={categories}
-      />
+      {showPrintModal && (
+        <InventoryPrintModal 
+          show={showPrintModal}
+          onClose={() => setShowPrintModal(false)}
+          products={groupedProducts}
+          categories={categories}
+        />
+      )}
     </div>
   );
 }

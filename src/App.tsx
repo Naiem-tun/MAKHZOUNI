@@ -477,57 +477,23 @@ function AppContent() {
               }
             >
               <div className="w-full h-full relative flex-1 flex flex-col">
-                <div className={activeTab === "dashboard" ? "block" : "hidden"}>
-                  {mountedTabs.has("dashboard") && <Dashboard />}
-                </div>
+                {activeTab === "dashboard" && <Dashboard />}
                 <div className={activeTab === "products" ? "block" : "hidden"}>
                   {mountedTabs.has("products") && <Products />}
                 </div>
-                <div className={activeTab === "customer-tracking" ? "block" : "hidden"}>
-                  {mountedTabs.has("customer-tracking") && <CustomerTracking />}
-                </div>
-                <div className={activeTab === "suppliers" ? "block" : "hidden"}>
-                  {mountedTabs.has("suppliers") && <Suppliers />}
-                </div>
-                <div className={activeTab === "debts" ? "block" : "hidden"}>
-                  {mountedTabs.has("debts") && <Debts />}
-                </div>
+                {activeTab === "customer-tracking" && <CustomerTracking />}
+                {activeTab === "suppliers" && <Suppliers />}
+                {activeTab === "debts" && <Debts />}
                 <div className={activeTab === "inventory" ? "block" : "hidden"}>
                   {mountedTabs.has("inventory") && <Inventory />}
                 </div>
-                <div className={activeTab === "reports" ? "block" : "hidden"}>
-                  {mountedTabs.has("reports") && <Analytics />}
-                </div>
-                <div className={activeTab === "category-analysis" ? "block" : "hidden"}>
-                  {mountedTabs.has("category-analysis") && <CategoryAnalysis />}
-                </div>
-                <div className={activeTab === "expenses" ? "block" : "hidden"}>
-                  {mountedTabs.has("expenses") && <Expenses />}
-                </div>
-                <div className={activeTab === "invoices" ? "block" : "hidden"}>
-                  {mountedTabs.has("invoices") && <Invoices />}
-                </div>
-                <div
-                  className={activeTab === "shopping-list" ? "block" : "hidden"}
-                >
-                  {mountedTabs.has("shopping-list") && <ShoppingList />}
-                </div>
-                <div
-                  className={
-                    activeTab === "draft-products" ? "block" : "hidden"
-                  }
-                >
-                  {mountedTabs.has("draft-products") && <DraftProducts />}
-                </div>
-                <div
-                  className={
-                    activeTab === "monitored-products" ? "block" : "hidden"
-                  }
-                >
-                  {mountedTabs.has("monitored-products") && (
-                    <MonitoredProducts />
-                  )}
-                </div>
+                {activeTab === "reports" && <Analytics />}
+                {activeTab === "category-analysis" && <CategoryAnalysis />}
+                {activeTab === "expenses" && <Expenses />}
+                {activeTab === "invoices" && <Invoices />}
+                {activeTab === "shopping-list" && <ShoppingList />}
+                {activeTab === "draft-products" && <DraftProducts />}
+                {activeTab === "monitored-products" && <MonitoredProducts />}
                 <div
                   className={
                     activeTab === "pos" ? "block" : "hidden"
@@ -547,12 +513,8 @@ function AppContent() {
                     <InvoiceCalculator />
                   )}
                 </div>
-                <div className={activeTab === "settings" ? "block" : "hidden"}>
-                  {mountedTabs.has("settings") && <SettingsPage />}
-                </div>
-                <div className={activeTab === "audit-logs" ? "block" : "hidden"}>
-                  {mountedTabs.has("audit-logs") && <AuditLogs />}
-                </div>
+                {activeTab === "settings" && <SettingsPage />}
+                {activeTab === "audit-logs" && <AuditLogs />}
               </div>
             </Suspense>
           </main>
