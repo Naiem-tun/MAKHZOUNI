@@ -476,7 +476,7 @@ function AppContent() {
                 </div>
               }
             >
-              <div className="w-full h-full relative flex-1 flex flex-col">
+              <div className="w-full relative flex-1">
                 {activeTab === "dashboard" && <Dashboard />}
                 <div className={activeTab === "products" ? "block" : "hidden"}>
                   {mountedTabs.has("products") && <Products />}
