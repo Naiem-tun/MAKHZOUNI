@@ -2,6 +2,11 @@ import { useState, useEffect } from 'react';
 import { collection, addDoc, serverTimestamp, Timestamp, query, where, getDocs, doc, getDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { safeParseDate, formatCurrency } from '../lib/utils';
+import {
+  filterActiveSupplierTransactions,
+  getSuppliersCycleStartInfo,
+  getSuppliersVisitTrackingStartDate,
+} from '../lib/supplierCycle';
 import { SupplierTransaction } from '../types';
 import { syncTracker } from '../lib/syncTracker';
 import { logAudit } from '../lib/auditLogger';
@@ -76,16 +81,21 @@ export function useSessionManagement(
           const todayStart = new Date(now);
           todayStart.setHours(0, 0, 0, 0);
 
-          const txList = allTxs.filter(t => t.supplierId === activeSupplier.id);
-
-          const trackingStartDate = settings?.lastSuppliersClearDate
-            ? safeParseDate(settings.lastSuppliersClearDate)
-            : (txList.length > 0
-                ? new Date(Math.min(...txList.map(t => safeParseDate(t.date).getTime())))
-                : new Date(now));
-
-          const cursor = new Date(trackingStartDate);
-          cursor.setHours(0, 0, 0, 0);
+          const cycleStartInfo = getSuppliersCycleStartInfo({
+            lastSuppliersClearDate: settings?.lastSuppliersClearDate,
+            transactions: allTxs,
+          });
+          const activeAllTxs = filterActiveSupplierTransactions(
+            allTxs,
+            cycleStartInfo.settingsClearTime,
+            cycleStartInfo.startDate
+          );
+          const txList = activeAllTxs.filter(t => t.supplierId === activeSupplier.id);
+          const cursor = getSuppliersVisitTrackingStartDate(
+            cycleStartInfo.startDate,
+            activeAllTxs,
+            cycleStartInfo.hasClearBoundary
+          );
 
           const missed: MissedVisitDay[] = [];
 

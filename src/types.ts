@@ -140,6 +140,7 @@ export interface SupplierCycle {
     count: number;
     typeOfGoods?: string;
   }[];
+  isImported?: boolean;
   createdAt: any;
 }
 

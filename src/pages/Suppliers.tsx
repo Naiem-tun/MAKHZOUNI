@@ -1,13 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppContext } from '../AppContext';
-import { collection, onSnapshot, addDoc, doc, deleteDoc, updateDoc, serverTimestamp, query, orderBy, where, Timestamp } from 'firebase/firestore';
+import { collection, onSnapshot, addDoc, doc, deleteDoc, updateDoc, serverTimestamp, Timestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { Supplier, SupplierTransaction, Debt, OperationType, SupplierCycle } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
 import { syncTracker } from '../lib/syncTracker';
 import { ArrowLeftRight, Eye, ChevronUp, ChevronDown } from 'lucide-react';
-import { formatCurrency, handleFirestoreError, safeParseDate, formatAppDate, roundMoney } from '../lib/utils';
+import { formatCurrency, handleFirestoreError, safeParseDate, formatAppDate, roundMoney, commitBatchesInChunks } from '../lib/utils';
+import {
+  filterActiveSupplierTransactions,
+  getSuppliersCycleStartInfo,
+  getSuppliersVisitTrackingStartDate,
+} from '../lib/supplierCycle';
 import { logAudit } from '../lib/auditLogger';
 import { PrintSupplierTxModal } from '../components/suppliers/PrintSupplierTxModal';
 import { SupplierFormModal } from '../components/suppliers/SupplierFormModal';
@@ -119,49 +124,38 @@ export default function Suppliers() {
     };
   }, [user]);
 
-  const trackingStartDate = settings.lastSuppliersClearDate 
-    ? new Date(settings.lastSuppliersClearDate)
-    : (transactions.length > 0 
-        ? new Date(Math.min(...transactions.map(t => safeParseDate(t.date).getTime()))) 
-        : new Date());
+  const cycleStartInfo = React.useMemo(
+    () =>
+      getSuppliersCycleStartInfo({
+        lastSuppliersClearDate: settings?.lastSuppliersClearDate,
+        transactions,
+        cycles,
+      }),
+    [settings?.lastSuppliersClearDate, transactions, cycles]
+  );
+  const trackingStartDate = cycleStartInfo.startDate;
   const trackingEndDate = new Date();
 
   // Active transactions for current open cycle
-  const activeTransactions = React.useMemo(() => {
-    return transactions.filter(t => {
-      // 1. If explicitly marked as archived, it belongs to an archived cycle
-      if (t.archived === true) return false;
+  const activeTransactions = React.useMemo(
+    () =>
+      filterActiveSupplierTransactions(
+        transactions,
+        cycleStartInfo.settingsClearTime,
+        trackingStartDate
+      ),
+    [transactions, cycleStartInfo.settingsClearTime, trackingStartDate]
+  );
 
-      // 2. Check if dated/created before last clear/archive date
-      if (settings?.lastSuppliersClearDate) {
-        const clearTime = new Date(settings.lastSuppliersClearDate).getTime();
-        const txTime = safeParseDate(t.date).getTime();
-        const updatedTime = t.updatedAt ? safeParseDate(t.updatedAt).getTime() : 0;
-        const createdTime = t.createdAt ? safeParseDate(t.createdAt).getTime() : 0;
-        if (txTime < clearTime && createdTime < clearTime && updatedTime < clearTime) {
-          return false;
-        }
-      }
-
-      // 3. If explicitly marked as not archived, it belongs to the active cycle
-      if (t.archived === false) return true;
-
-      // 4. For legacy records without boolean `archived` field:
-      const txTime = safeParseDate(t.date).getTime();
-      const updatedTime = t.updatedAt ? safeParseDate(t.updatedAt).getTime() : 0;
-      const createdTime = t.createdAt ? safeParseDate(t.createdAt).getTime() : 0;
-
-      // If created/updated on or after trackingStartDate:
-      if (updatedTime >= trackingStartDate.getTime() || createdTime >= trackingStartDate.getTime()) {
-        return true;
-      }
-
-      // Or compare normalized day
-      const startOfDayTracking = new Date(trackingStartDate);
-      startOfDayTracking.setHours(0, 0, 0, 0);
-      return txTime >= startOfDayTracking.getTime();
-    });
-  }, [transactions, trackingStartDate, settings?.lastSuppliersClearDate]);
+  const visitTrackingStartDate = React.useMemo(
+    () =>
+      getSuppliersVisitTrackingStartDate(
+        trackingStartDate,
+        activeTransactions,
+        cycleStartInfo.hasClearBoundary
+      ),
+    [trackingStartDate, activeTransactions, cycleStartInfo.hasClearBoundary]
+  );
 
   const suppliersWithTotals = suppliers.map(s => {
     const supplierTx = activeTransactions.filter(t => t.supplierId === s.id);
@@ -171,8 +165,7 @@ export default function Suppliers() {
     let visitHistory: { status: 'attended' | 'absent' | 'pending' | 'unknown', date: string }[] = [];
     
     if (s.visitDays && s.visitDays.length > 0) {
-      const current = new Date(trackingStartDate);
-      current.setHours(0, 0, 0, 0);
+      const current = new Date(visitTrackingStartDate);
       const end = new Date(trackingEndDate);
       end.setHours(23, 59, 59, 999);
       const todayDate = new Date();
@@ -351,24 +344,31 @@ export default function Suppliers() {
 
       const cycleRef = await addDoc(collection(db, `users/${user.uid}/supplierCycles`), cycleData);
 
-      // Mark all current unarchived transactions as archived
+      // Mark all current unarchived transactions as archived in safe chunks
       const transactionsToArchive = transactions.filter(t => !t.archived || activeTransactions.some(at => at.id === t.id));
-      const updatePromises = transactionsToArchive.map(t => {
-        if (!t.id) return Promise.resolve();
-        return updateDoc(doc(db, `users/${user.uid}/supplierTransactions`, t.id), {
-          archived: true,
-          cycleId: cycleRef.id,
-          cycleName,
-          archivedAt: serverTimestamp()
-        });
-      });
-      await Promise.all(updatePromises);
+      const archiveOps = transactionsToArchive
+        .filter((t): t is SupplierTransaction & { id: string } => Boolean(t.id))
+        .map(t => ({
+          type: 'update' as const,
+          ref: doc(db, `users/${user.uid}/supplierTransactions`, t.id),
+          data: {
+            archived: true,
+            cycleId: cycleRef.id,
+            cycleName,
+            archivedAt: serverTimestamp()
+          }
+        }));
+      await commitBatchesInChunks(db, archiveOps, writeBatch);
 
-      // Automatically trigger excel export so user has the phone download
-      exportToExcel();
-
-      // Reset tracking start date
+      // Reset tracking start date BEFORE triggering file download so cycle reset never fails on mobile
       await updateSettings({ lastSuppliersClearDate: now.toISOString() });
+
+      // Automatically trigger excel export so user has the phone download (non-blocking)
+      try {
+        exportToExcel();
+      } catch (exportErr) {
+        console.warn("Excel export after archive failed:", exportErr);
+      }
 
       logAudit('create', 'purchase', cycleRef.id, cycleName, `أرشفة دورة الموردين بإجمالي: ${totalAmount} (${activeTransactions.length} معاملة)`);
       showToast('تمت أرشفة الدورة وتنزيل التقرير، وبدأت دورة جديدة بصفحة بيضاء!', 'success');
@@ -571,6 +571,7 @@ export default function Suppliers() {
         transactionCount: breakdown.reduce((sum, b) => sum + (b.count || 1), 0),
         supplierCount: breakdown.length,
         supplierBreakdown: breakdown,
+        isImported: true,
         createdAt: serverTimestamp()
       };
 
@@ -603,6 +604,8 @@ export default function Suppliers() {
         amount: 0,
         date: date.toISOString(),
         note: 'غياب',
+        archived: false,
+        createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
       showToast('تم تسجيل الغياب');

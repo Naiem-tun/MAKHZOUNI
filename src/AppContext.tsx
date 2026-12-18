@@ -3,7 +3,7 @@ import { auth, db } from './lib/firebase';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { doc, onSnapshot, setDoc, collection, query, orderBy } from 'firebase/firestore';
 import { OperationType, UserSettings, Category } from './types';
-import { handleFirestoreError, cn } from './lib/utils';
+import { handleFirestoreError, cn, sanitizeForFirestore } from './lib/utils';
 import i18n from './lib/i18n';
 import { syncTracker } from './lib/syncTracker';
 import { FOLIO_THEMES } from './components/inventory/analytics/folio/folioThemes';
@@ -302,14 +302,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!user) return;
     const path = `users/${user.uid}/settings/config`;
     const settingsDoc = doc(db, path);
-    // Optimistic local update
-    setSettings(prev => ({ ...prev, ...newSettings }));
+    const sanitizedPatch = sanitizeForFirestore(newSettings);
+    // Optimistic local & localStorage update
+    setSettings((prev) => {
+      const merged = { ...prev, ...sanitizedPatch };
+      try {
+        localStorage.setItem('user_settings', JSON.stringify(merged));
+      } catch {}
+      return merged;
+    });
     try {
-      setDoc(settingsDoc, { ...settings, ...newSettings }, { merge: true }).catch(err => {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      });
+      await setDoc(settingsDoc, sanitizedPatch, { merge: true });
     } catch (err) {
-      console.error(err);
+      handleFirestoreError(err, OperationType.WRITE, path);
     }
   };
 

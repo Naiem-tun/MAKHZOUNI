@@ -22,6 +22,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { cn, formatCurrency, safeDispatchEvent, safeParseDate, formatAppDate, cleanQuantity, formatQuantity, sanitizeProduct } from '../lib/utils';
+import { filterActiveSupplierTransactions, getSuppliersCycleStartInfo } from '../lib/supplierCycle';
 import { Product, Transaction, OperationType, Supplier } from '../types';
 import { handleFirestoreError } from '../lib/utils';
 import { PrintPurchasesModal } from '../components/dashboard/PrintPurchasesModal';
@@ -324,45 +325,18 @@ const Dashboard = memo(() => {
     const totalCustomerDebts = debts.filter(d => d.type !== 'payable').reduce((sum, d) => sum + (Number(d.totalAmount) || 0), 0);
     const totalSupplierDebts = debts.filter(d => d.type === 'payable').reduce((sum, d) => sum + (Number(d.totalAmount) || 0), 0);
 
-    // Active cycle tracking start date: aligned with Suppliers cycle clear date
-    const trackingStartDate = settings?.lastSuppliersClearDate 
-      ? new Date(settings.lastSuppliersClearDate)
-      : (supplierTransactions.length > 0 
-          ? new Date(Math.min(...supplierTransactions.map((t: any) => safeParseDate(t.date).getTime()))) 
-          : new Date(0));
+    // Active cycle tracking start date: aligned with Suppliers cycle archive/clear date
+    const cycleStartInfo = getSuppliersCycleStartInfo({
+      lastSuppliersClearDate: settings?.lastSuppliersClearDate,
+      transactions: supplierTransactions,
+    });
 
     // Active transactions for current open cycle (resets when a cycle is archived)
-    const activeSupplierTransactions = supplierTransactions.filter(t => {
-      // 1. If explicitly marked as archived, it belongs to an archived cycle
-      if (t.archived === true) return false;
-
-      // 2. Check if dated/created before last clear/archive date
-      if (settings?.lastSuppliersClearDate) {
-        const clearTime = new Date(settings.lastSuppliersClearDate).getTime();
-        const txTime = safeParseDate(t.date).getTime();
-        const updatedTime = t.updatedAt ? safeParseDate(t.updatedAt).getTime() : 0;
-        const createdTime = t.createdAt ? safeParseDate(t.createdAt).getTime() : 0;
-        if (txTime < clearTime && createdTime < clearTime && updatedTime < clearTime) {
-          return false;
-        }
-      }
-
-      // 3. If explicitly marked as not archived, it belongs to active cycle
-      if (t.archived === false) return true;
-
-      // 4. Legacy records fallback without boolean archived field
-      const txTime = safeParseDate(t.date).getTime();
-      const updatedTime = t.updatedAt ? safeParseDate(t.updatedAt).getTime() : 0;
-      const createdTime = t.createdAt ? safeParseDate(t.createdAt).getTime() : 0;
-
-      if (updatedTime >= trackingStartDate.getTime() || createdTime >= trackingStartDate.getTime()) {
-        return true;
-      }
-
-      const startOfDayTracking = new Date(trackingStartDate);
-      startOfDayTracking.setHours(0, 0, 0, 0);
-      return txTime >= startOfDayTracking.getTime();
-    });
+    const activeSupplierTransactions = filterActiveSupplierTransactions(
+      supplierTransactions,
+      cycleStartInfo.settingsClearTime,
+      cycleStartInfo.startDate
+    );
 
     const totalSupplierPurchasesValue = activeSupplierTransactions.reduce((acc, t) => acc + (t.amount || 0), 0);
     const allTimeSupplierPurchasesValue = supplierTransactions.reduce((acc, t) => acc + (t.amount || 0), 0);
@@ -487,6 +461,8 @@ const Dashboard = memo(() => {
           amount: -(purchase.amount),
           date: new Date(),
           note: t('purchase_deleted_refund') || 'استرجاع بسبب حذف مشتريات',
+          archived: false,
+          createdAt: new Date(),
           updatedAt: new Date(),
         });
       }
