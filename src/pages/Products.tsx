@@ -199,7 +199,7 @@ export default function Products() {
 
     logAudit('update', 'product', targetProduct.id!, targetProduct.name, `إضافة كمية: ${addedQty}`);
 
-    // Run monitored_products lookup & batch commit in the background via syncTracker
+    // Run batch commit in the background via syncTracker
     syncTracker.track((async () => {
       try {
         const batch = writeBatch(db);
@@ -234,35 +234,6 @@ export default function Products() {
           boxPurchasePrice: parseFloat((boxPrice || 0).toFixed(3)),
           updatedAt: serverTimestamp(),
         });
-
-        try {
-          const monitoredQ = query(
-            collection(db, `users/${uid}/monitored_products`),
-            where('productId', '==', targetProduct.id)
-          );
-          const monitoredSnap = await getDocs(monitoredQ);
-          if (!monitoredSnap.empty) {
-            monitoredSnap.forEach((docSnap) => {
-              const monitoredData = docSnap.data();
-              const newHistory = [
-                ...(monitoredData.history || []),
-                {
-                  date: new Date(),
-                  quantity: (monitoredData.currentQuantity || 0) + addedQty,
-                  type: 'purchase',
-                  addedQuantity: addedQty,
-                  note: 'شراء كمية جديدة'
-                }
-              ];
-              batch.update(doc(db, `users/${uid}/monitored_products`, docSnap.id), {
-                currentQuantity: increment(addedQty),
-                history: newHistory
-              });
-            });
-          }
-        } catch (monitoredErr) {
-          console.warn("Monitored product check skipped:", monitoredErr);
-        }
 
         await batch.commit();
       } catch (err) {

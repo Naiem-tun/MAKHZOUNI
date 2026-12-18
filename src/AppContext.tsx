@@ -31,8 +31,6 @@ interface AppContextType {
   setActiveSupplier: React.Dispatch<React.SetStateAction<{ id: string; name: string; sessionTotal?: number; visitDays?: number[]; withInvoice?: boolean } | null>>;
   isSessionSummaryOpen: boolean;
   setIsSessionSummaryOpen: (val: boolean) => void;
-  isCatalogMode: boolean;
-  setIsCatalogMode: (val: boolean) => void;
   activeTab: string;
   setActiveTab: (tab: string) => void;
   isAppLocked: boolean;
@@ -103,9 +101,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved ? JSON.parse(saved) : null;
   });
   const [isSessionSummaryOpen, setIsSessionSummaryOpen] = useState(false);
-  const [isCatalogMode, setIsCatalogModeState] = useState(() => {
-    return localStorage.getItem('isCatalogMode') === 'true';
-  });
   const [activeTab, setActiveTab] = useState('products');
   const hasUnlockedInSessionRef = useRef(false);
   const [isAppLocked, setIsAppLocked] = useState<boolean>(() => {
@@ -161,11 +156,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       events.forEach(event => window.removeEventListener(event, resetTimer));
     };
   }, [settings.appPinEnabled, settings.appPin, settings.autoLockTimeout, isAppLocked]);
-
-  const setIsCatalogMode = (val: boolean) => {
-    setIsCatalogModeState(val);
-    localStorage.setItem('isCatalogMode', String(val));
-  };
 
   useEffect(() => {
     if (activeSupplier) {
@@ -348,8 +338,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveSupplier,
       isSessionSummaryOpen,
       setIsSessionSummaryOpen,
-      isCatalogMode,
-      setIsCatalogMode,
       activeTab,
       setActiveTab,
       isAppLocked,

@@ -1,15 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  ArrowLeft,
   ArrowUp,
   Calendar,
-  PanelRightClose,
-  PanelRightOpen,
-  X,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { formatAppDate, safeParseDate } from '../../../../lib/utils';
-import { Supplier, SupplierTransaction, UserSettings } from '../../../../types';
+import {
+  Expense,
+  PersonalExpense,
+  Supplier,
+  SupplierTransaction,
+  UserSettings,
+} from '../../../../types';
 import {
   AnalyzedItem,
   CategoryBreakdownItem,
@@ -34,13 +36,12 @@ import { useFolioTheme } from '../../../folio/FolioPageChrome';
 import {
   FolioDiagnosticView,
   FolioPurchasesView,
-  FolioShrinkageView,
   FolioSuppliersView,
   FolioVelocityView,
 } from '../folio/FolioExtraSections';
 import { FolioTurnoverStrip } from '../folio/FolioCapitalTurnoverSection';
 import { FolioProjectEvaluationView } from '../folio/FolioProjectEvaluationView';
-import { FOLIO_THEMES } from '../folio/folioThemes';
+import { FolioAccountantSummaryView } from '../folio/FolioAccountantSummaryView';
 import {
   FolioSourceMode,
   useFolioAnalyticsData,
@@ -52,8 +53,7 @@ type FolioSideView =
   | 'diagnostic'
   | 'velocity'
   | 'suppliers'
-  | 'purchases'
-  | 'shrinkage';
+  | 'accountant';
 
 interface FolioTabProps {
   inventoryReports: any[];
@@ -70,6 +70,9 @@ interface FolioTabProps {
   selectedReportIndex: number;
   setSelectedReportIndex: (idx: number) => void;
   currentReport: any;
+  previousReport?: any;
+  expenses?: Expense[];
+  personalExpenses?: PersonalExpense[];
   summaryMetrics: SummaryMetrics;
   storeHealthDiagnostic: StoreHealthDiagnostic | null;
   macroStrategicDiagnostic: MacroStrategicDiagnostic | null;
@@ -95,66 +98,40 @@ interface FolioTabProps {
   settings: UserSettings;
 }
 
-const SECTION_INDEX = [
-  { num: '01', id: 'folio-sec-01', label: 'المصفوفة' },
-  { num: '02', id: 'folio-sec-02', label: 'الفئات' },
-  { num: '03', id: 'folio-sec-03', label: 'الدمبل' },
-  { num: '04', id: 'folio-sec-04', label: 'الأشرطة' },
-  { num: '05', id: 'folio-sec-05', label: 'المسار' },
-  { num: '06', id: 'folio-sec-06', label: 'الأعمدة' },
-  { num: '07', id: 'folio-sec-07', label: 'الحرارية' },
-  { num: '08', id: 'folio-sec-08', label: 'الوافل' },
-  { num: '09', id: 'folio-sec-09', label: 'التشتت' },
-  { num: '10', id: 'folio-sec-10', label: 'الفهرس' },
-];
-
 const SIDE_VIEWS: {
   id: FolioSideView;
   num: string;
   title: string;
-  subtitle: string;
 }[] = [
   {
     id: 'visual',
     num: '01',
-    title: 'التقرير البصري الشامل',
-    subtitle: 'المخططات العشرة التفاعلية وتصدير CSV',
+    title: 'الملخص البصري',
   },
   {
     id: 'diagnostic',
     num: '02',
-    title: 'التشخيص، دوران المال و80/20',
-    subtitle: 'صحة المتجر، معدل دوران رأس المال، وباريتو',
+    title: 'التشخيص و80/20',
   },
   {
     id: 'velocity',
     num: '03',
-    title: 'سرعة الدوران ونفاد الرفوف',
-    subtitle: 'السلع السريعة، الراكدة، وتنبيهات الطلب',
+    title: 'الدوران والراكد',
   },
   {
     id: 'suppliers',
     num: '04',
-    title: 'تحليل أداء الموردين',
-    subtitle: 'ربحية بضاعة كل مورد ورأس ماله بالمحل',
-  },
-  {
-    id: 'purchases',
-    num: '05',
-    title: 'حركة المشتريات اليومية',
-    subtitle: 'سجل الفواتير اليومي وتوزيع التوريدات',
-  },
-  {
-    id: 'shrinkage',
-    num: '06',
-    title: 'سلامة الجرد والتوالف',
-    subtitle: 'الفوائض غير المفسرة وخسائر التلف',
+    title: 'الموردون والمشتريات',
   },
   {
     id: 'evaluation',
-    num: '07',
+    num: '05',
     title: 'تقييم المشروع والمستقبل',
-    subtitle: 'حجم التجارة، الفاعلية، والتوقعات لـ 12 شهراً',
+  },
+  {
+    id: 'accountant',
+    num: '06',
+    title: 'ملخص المحاسب',
   },
 ];
 
@@ -173,6 +150,9 @@ export const FolioTab: React.FC<FolioTabProps> = ({
   selectedReportIndex,
   setSelectedReportIndex,
   currentReport,
+  previousReport = null,
+  expenses = [],
+  personalExpenses = [],
   summaryMetrics,
   storeHealthDiagnostic,
   macroStrategicDiagnostic,
@@ -202,36 +182,11 @@ export const FolioTab: React.FC<FolioTabProps> = ({
 
   const [sideView, setSideView] = useState<FolioSideView>('visual');
   const [sourceMode, setSourceMode] = useState<FolioSourceMode>('live');
-  const [isSidePanelOpen, setIsSidePanelOpen] = useState<boolean>(false);
 
-  const [activeSection, setActiveSection] = useState<string>('01');
   const { theme: activeTheme } = useFolioTheme(
     Boolean(settings.darkMode),
     settings.folioThemeId,
   );
-
-  // Observe active section on scroll when in visual view
-  useEffect(() => {
-    if (sideView !== 'visual') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            const match = SECTION_INDEX.find((s) => s.id === entry.target.id);
-            if (match) setActiveSection(match.num);
-          }
-        });
-      },
-      { rootMargin: '-25% 0px -60% 0px', threshold: 0.05 },
-    );
-
-    SECTION_INDEX.forEach((s) => {
-      const el = document.getElementById(s.id);
-      if (el) observer.observe(el);
-    });
-
-    return () => observer.disconnect();
-  }, [sideView]);
 
   const folioData = useFolioAnalyticsData({
     inventoryReports,
@@ -246,23 +201,13 @@ export const FolioTab: React.FC<FolioTabProps> = ({
     sourceMode,
   });
 
-  const jumpToSection = (id: string, num: string) => {
-    setActiveSection(num);
-    const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  };
-
   const selectSideView = (view: FolioSideView) => {
     setSideView(view);
-    setIsSidePanelOpen(false);
     containerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const openTurnoverDetails = () => {
     setSideView('diagnostic');
-    setIsSidePanelOpen(false);
     setTimeout(() => {
       document
         .getElementById('folio-diag-turnover')
@@ -272,7 +217,6 @@ export const FolioTab: React.FC<FolioTabProps> = ({
 
   const openCashFlowDetails = () => {
     setSideView('diagnostic');
-    setIsSidePanelOpen(false);
     setTimeout(() => {
       document
         .getElementById('folio-diag-cashflow')
@@ -295,10 +239,10 @@ export const FolioTab: React.FC<FolioTabProps> = ({
       }}
     >
       {/* =====================================================================
-          STICKY FOLIO CONTROL BAR (Side Drawer Trigger + Index 01..10 + Themes)
+          STICKY CONTROL BAR (Time Horizon Filter + Live/Snapshot Source Toggle)
           ===================================================================== */}
       <div
-        className="sticky top-0 z-20 border-b px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2 backdrop-blur-md"
+        className="sticky top-0 z-20 border-b px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 backdrop-blur-md"
         style={{
           backgroundColor: activeTheme.isDark
             ? 'rgba(16,18,24,0.92)'
@@ -306,86 +250,83 @@ export const FolioTab: React.FC<FolioTabProps> = ({
           borderColor: activeTheme.border,
         }}
       >
-        {/* Start: Side Tab Drawer Trigger + Active View / 01..10 Rail */}
-        <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar min-w-0">
-          <button
-            type="button"
-            onClick={() => setIsSidePanelOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold border transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            style={{
-              backgroundColor: isSidePanelOpen
-                ? activeTheme.accent
-                : activeTheme.surface,
-              borderColor: isSidePanelOpen
-                ? activeTheme.accent
-                : activeTheme.border,
-              color: isSidePanelOpen
-                ? activeTheme.accentText
-                : activeTheme.text,
-            }}
-          >
-            {isSidePanelOpen ? (
-              <PanelRightClose size={14} />
-            ) : (
-              <PanelRightOpen size={14} />
-            )}
-            <span>باقي التقرير</span>
-          </button>
+        {/* Start: Time Horizon & Inventory Report Filter */}
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          {sortedReports.length > 0 ? (
+            <>
+              <div
+                className="inline-flex items-center gap-1.5 text-[11px] font-bold shrink-0"
+                style={{ color: activeTheme.textMuted }}
+              >
+                <Calendar size={13} style={{ color: activeTheme.accent }} />
+                <span className="hidden sm:inline">النطاق:</span>
+              </div>
 
-          {sideView === 'visual' ? (
-            <nav
-              aria-label="فهرس الأقسام"
-              className="flex items-center gap-1"
-            >
-              {SECTION_INDEX.map((sec) => {
-                const isCurrent = activeSection === sec.num;
-                return (
-                  <button
-                    key={sec.num}
-                    type="button"
-                    onClick={() => jumpToSection(sec.id, sec.num)}
-                    title={sec.label}
-                    className="px-2 py-1 text-[11px] font-mono tabular-nums font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    style={{
-                      backgroundColor: isCurrent
-                        ? activeTheme.accent
-                        : 'transparent',
-                      color: isCurrent
-                        ? activeTheme.accentText
-                        : activeTheme.textMuted,
-                    }}
-                  >
-                    {sec.num}
-                  </button>
-                );
-              })}
-            </nav>
-          ) : (
-            <div className="flex items-center gap-2 min-w-0">
-              <button
-                type="button"
-                onClick={() => selectSideView('visual')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold border transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              <select
+                value={timeHorizon}
+                onChange={(e) => setTimeHorizon(e.target.value as TimeHorizon)}
+                aria-label="نطاق التحليل الزمني"
+                className="px-2.5 py-1.5 text-xs font-bold border focus:outline-none cursor-pointer"
                 style={{
-                  backgroundColor: activeTheme.surfaceMuted,
+                  backgroundColor: activeTheme.surface,
                   borderColor: activeTheme.border,
                   color: activeTheme.text,
                 }}
               >
-                <ArrowLeft size={12} className="rotate-180" />
-                <span>العودة للتقرير البصري</span>
-              </button>
-              <span
-                className="text-xs font-bold truncate hidden sm:inline"
-                style={{ color: activeTheme.textMuted }}
-              >
-                {activeViewMeta.num} · {activeViewMeta.title}
-              </span>
-            </div>
+                <option value="cycle">دورة محددة</option>
+                <option value="3months">آخر 3 أشهر</option>
+                <option value="6months">آخر 6 أشهر</option>
+                <option value="all">كامل المسار</option>
+              </select>
+
+              {timeHorizon === 'cycle' && (
+                <select
+                  value={selectedReportIndex}
+                  onChange={(e) =>
+                    setSelectedReportIndex(Number(e.target.value))
+                  }
+                  aria-label="اختر عملية الجرد"
+                  className="px-2.5 py-1.5 text-xs font-bold border focus:outline-none cursor-pointer max-w-[200px] sm:max-w-[240px]"
+                  style={{
+                    backgroundColor: activeTheme.surface,
+                    borderColor: activeTheme.border,
+                    color: activeTheme.text,
+                  }}
+                >
+                  {sortedReports.map((rep, idx) => {
+                    const dateStr = formatAppDate(
+                      safeParseDate(rep.date),
+                      'ar',
+                      t,
+                      {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      },
+                    );
+                    return (
+                      <option key={rep.id || idx} value={idx}>
+                        {idx === 0
+                          ? 'الأخير: '
+                          : `جرد #${sortedReports.length - idx}: `}
+                        {dateStr}
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
+            </>
+          ) : (
+            <span
+              className="text-xs font-bold"
+              style={{ color: activeTheme.textMuted }}
+            >
+              {activeViewMeta.num} · {activeViewMeta.title}
+            </span>
           )}
         </div>
 
-        {/* End: Live/Report Source Mode Toggle + Theme Picker */}
+        {/* End: Live/Report Source Mode Toggle */}
         <div className="flex items-center gap-2 shrink-0">
           {sideView === 'visual' &&
             sortedReports.length > 0 &&
@@ -400,6 +341,7 @@ export const FolioTab: React.FC<FolioTabProps> = ({
                 <button
                   type="button"
                   onClick={() => setSourceMode('live')}
+                  title="أرقام البضاعة الموجودة حالياً بالمحل"
                   className="px-2.5 py-1 text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   style={{
                     backgroundColor:
@@ -412,11 +354,12 @@ export const FolioTab: React.FC<FolioTabProps> = ({
                         : activeTheme.textMuted,
                   }}
                 >
-                  المخزون الحي
+                  أرقام الآن
                 </button>
                 <button
                   type="button"
                   onClick={() => setSourceMode('report')}
+                  title="أرقام دورة الجرد المختارة فقط"
                   className="px-2.5 py-1 text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   style={{
                     backgroundColor:
@@ -429,222 +372,15 @@ export const FolioTab: React.FC<FolioTabProps> = ({
                         : activeTheme.textMuted,
                   }}
                 >
-                  لقطة الجرد
+                  أرقام الجرد
                 </button>
               </div>
             )}
-
         </div>
       </div>
 
       {/* =====================================================================
-          FOLIO SLIDE-OVER SIDE TABS DRAWER (Styled 100% in Folio Aesthetic)
-          ===================================================================== */}
-      {isSidePanelOpen && (
-        <div className="fixed inset-0 z-50 flex justify-start" dir="rtl">
-          {/* Backdrop */}
-          <div
-            onClick={() => setIsSidePanelOpen(false)}
-            className="absolute inset-0 bg-black/50 backdrop-blur-[1px]"
-          />
-
-          {/* Folio Side Drawer */}
-          <aside
-            className="relative z-10 w-80 max-w-[88vw] h-full border-l flex flex-col justify-between overflow-y-auto shadow-2xl"
-            style={{
-              backgroundColor: activeTheme.surface,
-              borderColor: activeTheme.border,
-              color: activeTheme.text,
-            }}
-          >
-            <div className="p-5 space-y-6">
-              {/* Drawer Header */}
-              <div
-                className="flex items-center justify-between pb-4 border-b"
-                style={{ borderColor: activeTheme.border }}
-              >
-                <div>
-                  <div
-                    className="text-[11px] font-mono uppercase tracking-wider"
-                    style={{ color: activeTheme.accent }}
-                  >
-                    فهرس التقرير الجانبي
-                  </div>
-                  <h3 className="text-base font-black mt-0.5">
-                    أقسام التحليلات والتشخيص
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsSidePanelOpen(false)}
-                  aria-label="إغلاق القائمة الجانبية"
-                  className="p-1.5 border cursor-pointer"
-                  style={{
-                    borderColor: activeTheme.border,
-                    color: activeTheme.textMuted,
-                  }}
-                >
-                  <X size={16} />
-                </button>
-              </div>
-
-              {/* Side Views Navigation List */}
-              <div className="space-y-2">
-                {SIDE_VIEWS.map((view) => {
-                  const isActive = sideView === view.id;
-                  return (
-                    <button
-                      key={view.id}
-                      type="button"
-                      onClick={() => selectSideView(view.id)}
-                      className="w-full text-right p-3.5 border transition-colors cursor-pointer block"
-                      style={{
-                        backgroundColor: isActive
-                          ? activeTheme.surfaceMuted
-                          : 'transparent',
-                        borderColor: isActive
-                          ? activeTheme.accent
-                          : activeTheme.border,
-                      }}
-                    >
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span
-                          className="text-xs font-mono font-bold tabular-nums"
-                          style={{
-                            color: isActive
-                              ? activeTheme.accent
-                              : activeTheme.textMuted,
-                          }}
-                        >
-                          {view.num}
-                        </span>
-                        {isActive && (
-                          <span
-                            className="text-[10px] font-bold"
-                            style={{ color: activeTheme.accent }}
-                          >
-                            مفتوح الآن
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        className="text-sm font-black mt-1"
-                        style={{ color: activeTheme.text }}
-                      >
-                        {view.title}
-                      </div>
-                      <div
-                        className="text-[11px] mt-0.5 leading-snug"
-                        style={{ color: activeTheme.textMuted }}
-                      >
-                        {view.subtitle}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Time Horizon & Inventory Report Picker (Integrated cleanly in Folio style) */}
-              {sortedReports.length > 0 && (
-                <div
-                  className="pt-5 border-t space-y-3"
-                  style={{ borderColor: activeTheme.border }}
-                >
-                  <div
-                    className="text-xs font-mono font-bold flex items-center gap-1.5"
-                    style={{ color: activeTheme.textMuted }}
-                  >
-                    <Calendar size={13} style={{ color: activeTheme.accent }} />
-                    <span>نطاق الجرد والتحليل</span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {[
-                      { id: 'cycle', label: 'دورة محددة' },
-                      { id: '3months', label: 'آخر 3 أشهر' },
-                      { id: '6months', label: 'آخر 6 أشهر' },
-                      { id: 'all', label: 'كامل المسار' },
-                    ].map((h) => {
-                      const active = timeHorizon === h.id;
-                      return (
-                        <button
-                          key={h.id}
-                          type="button"
-                          onClick={() => setTimeHorizon(h.id as TimeHorizon)}
-                          className="px-2.5 py-2 text-xs font-bold border transition-colors cursor-pointer"
-                          style={{
-                            backgroundColor: active
-                              ? activeTheme.text
-                              : activeTheme.bg,
-                            color: active
-                              ? activeTheme.surface
-                              : activeTheme.text,
-                            borderColor: active
-                              ? activeTheme.text
-                              : activeTheme.border,
-                          }}
-                        >
-                          {h.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {timeHorizon === 'cycle' && (
-                    <select
-                      value={selectedReportIndex}
-                      onChange={(e) =>
-                        setSelectedReportIndex(Number(e.target.value))
-                      }
-                      aria-label="اختر عملية الجرد"
-                      className="w-full px-3 py-2 text-xs font-bold border focus:outline-none cursor-pointer"
-                      style={{
-                        backgroundColor: activeTheme.bg,
-                        borderColor: activeTheme.border,
-                        color: activeTheme.text,
-                      }}
-                    >
-                      {sortedReports.map((rep, idx) => {
-                        const dateStr = formatAppDate(
-                          safeParseDate(rep.date),
-                          'ar',
-                          t,
-                          {
-                            day: 'numeric',
-                            month: 'short',
-                            year: 'numeric',
-                          },
-                        );
-                        return (
-                          <option key={rep.id || idx} value={idx}>
-                            {idx === 0
-                              ? 'الجرد الأخير: '
-                              : `الجرد رقم ${sortedReports.length - idx}: `}{' '}
-                            {dateStr}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div
-              className="p-4 border-t text-[11px]"
-              style={{
-                borderColor: activeTheme.border,
-                color: activeTheme.textMuted,
-              }}
-            >
-              {settings.storeName || 'مخزوني'} · {folioData.modeLabel}
-            </div>
-          </aside>
-        </div>
-      )}
-
-      {/* =====================================================================
-          MAIN FOLIO CANVAS (DEFAULT: VISUAL 01-10 OR SELECTED SIDE VIEW)
+          MAIN FOLIO CANVAS (6 FOCUSED TABS)
           ===================================================================== */}
       <div className="max-w-7xl mx-auto px-2.5 sm:px-5 pt-6 sm:pt-8 pb-4">
         {/* Compact Quick Side-Tabs Strip right above Hero for 1-tap switching */}
@@ -709,30 +445,19 @@ export const FolioTab: React.FC<FolioTabProps> = ({
               </div>
 
               <h1
-                className="text-3xl sm:text-5xl font-black tracking-tight leading-tight max-w-3xl [text-wrap:balance]"
+                className="text-2xl sm:text-4xl font-black tracking-tight leading-tight max-w-3xl [text-wrap:balance]"
                 style={{ color: activeTheme.text }}
               >
-                تحليلات المخزون التفاعلية بصياغة بصرية متكاملة
+                ملخص التقرير البصري
               </h1>
 
-              <div
-                className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-10 text-sm sm:text-[15px] leading-relaxed pt-1"
+              <p
+                className="text-sm leading-relaxed max-w-3xl"
                 style={{ color: activeTheme.textMuted }}
               >
-                <p>{folioData.modeDescription}</p>
-                <p>
-                  تصفح المخططات العشرة أدناه، أو افتح قائمة{' '}
-                  <button
-                    type="button"
-                    onClick={() => setIsSidePanelOpen(true)}
-                    className="font-bold underline cursor-pointer"
-                    style={{ color: activeTheme.accent }}
-                  >
-                    «باقي التقرير»
-                  </button>{' '}
-                  للوصول إلى تشخيص النمو وقاعدة 80/20 وسرعة الدوران وسجل الموردين والمشتريات بنفس الأسلوب البصري.
-                </p>
-              </div>
+                {folioData.modeDescription} — يعرض أهم 3 مؤشرات فقط (توزيع
+                الفئات، المسار الزمني، والخريطة الحرارية) دون تكرار.
+              </p>
             </div>
 
             <FolioTurnoverStrip
@@ -800,28 +525,33 @@ export const FolioTab: React.FC<FolioTabProps> = ({
         )}
 
         {sideView === 'suppliers' && (
-          <FolioSuppliersView
-            theme={activeTheme}
-            settings={settings}
-            supplierPerformanceData={supplierPerformanceData}
-          />
+          <div className="space-y-6">
+            <FolioSuppliersView
+              theme={activeTheme}
+              settings={settings}
+              supplierPerformanceData={supplierPerformanceData}
+            />
+            <FolioPurchasesView
+              theme={activeTheme}
+              settings={settings}
+              dailyPurchases={dailyPurchases}
+            />
+          </div>
         )}
 
-        {sideView === 'purchases' && (
-          <FolioPurchasesView
+        {sideView === 'accountant' && (
+          <FolioAccountantSummaryView
             theme={activeTheme}
             settings={settings}
-            dailyPurchases={dailyPurchases}
-          />
-        )}
-
-        {sideView === 'shrinkage' && (
-          <FolioShrinkageView
-            theme={activeTheme}
-            settings={settings}
+            timeHorizon={timeHorizon}
             currentReport={currentReport}
-            analyzedItems={analyzedItems}
+            previousReport={previousReport}
+            sortedReports={sortedReports}
             summaryMetrics={summaryMetrics}
+            capitalTurnover={capitalTurnover}
+            marketDebtsStats={marketDebtsStats}
+            expenses={expenses}
+            personalExpenses={personalExpenses}
           />
         )}
 

@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { X, Eye, EyeOff, Lock, BarChart3, Layers } from "lucide-react";
+import { X, Eye, EyeOff, Lock, BarChart3, Layers, Coins } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppContext } from "../../AppContext";
 import { useFolioTheme } from "../folio/FolioPageChrome";
@@ -21,7 +21,7 @@ export function AppMobileMenu({
   mainPagesTabs,
   otherTabs,
 }: AppMobileMenuProps) {
-  const { settings, updateSettings, setIsCatalogMode, lockApp } = useAppContext();
+  const { settings, updateSettings, lockApp } = useAppContext();
   const { t } = useTranslation();
   const { theme } = useFolioTheme(Boolean(settings.darkMode), settings.folioThemeId);
 
@@ -185,6 +185,26 @@ export function AppMobileMenu({
               />
               <span>تحليل الفئات والسلع</span>
             </button>
+
+            {settings.enablePOS === true && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("invoices");
+                  setMobileMenuOpen(false);
+                }}
+                className="flex w-full items-center gap-3 px-3 py-2.5 border text-xs font-bold transition-colors cursor-pointer"
+                style={navItemStyle(activeTab === "invoices")}
+              >
+                <Coins
+                  size={17}
+                  style={{
+                    color: activeTab === "invoices" ? theme.surface : theme.textMuted,
+                  }}
+                />
+                <span>{t("sales_reports") || "تقارير المبيعات"}</span>
+              </button>
+            )}
           </div>
 
           <div className="h-px mx-2" style={{ backgroundColor: theme.border }} />
@@ -202,11 +222,9 @@ export function AppMobileMenu({
             {otherTabs
               .filter((t) =>
                 [
-                  "monitored-products",
                   "shopping-list",
                   "pos",
                   "invoice-calculator",
-                  "draft-products",
                 ].includes(t.id),
               )
               .map((tab) => {
@@ -242,9 +260,7 @@ export function AppMobileMenu({
               </span>
             </div>
             {otherTabs
-              .filter((t) =>
-                ["settings", "catalog-mode", "audit-logs"].includes(t.id),
-              )
+              .filter((t) => t.id === "settings")
               .map((tab) => {
                 const active = activeTab === tab.id;
                 return (
@@ -252,11 +268,7 @@ export function AppMobileMenu({
                     key={tab.id}
                     type="button"
                     onClick={() => {
-                      if (tab.id === "catalog-mode") {
-                        setIsCatalogMode(true);
-                      } else {
-                        setActiveTab(tab.id);
-                      }
+                      setActiveTab(tab.id);
                       setMobileMenuOpen(false);
                     }}
                     className="flex w-full items-center gap-3 px-3 py-2.5 border text-xs font-bold transition-colors cursor-pointer"

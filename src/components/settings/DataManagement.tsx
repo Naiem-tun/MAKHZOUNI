@@ -7,8 +7,7 @@ import {
   FileJson, 
   Clipboard, 
   CheckCircle2, 
-  AlertCircle,
-  PackagePlus
+  AlertCircle
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { db } from '../../lib/firebase';
@@ -27,7 +26,6 @@ export const DataManagement: React.FC<DataManagementProps> = ({ onBack }) => {
   
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  const [isImportingCatalog, setIsImportingCatalog] = useState(false);
   const [manualCode, setManualCode] = useState('');
   const [status, setStatus] = useState<{ type: 'success' | 'error', msg: string } | null>(null);
 
@@ -84,74 +82,6 @@ export const DataManagement: React.FC<DataManagementProps> = ({ onBack }) => {
     } finally {
       setIsExporting(false);
     }
-  };
-
-  const handleCatalogImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !user) return;
-
-    setIsImportingCatalog(true);
-    setStatus(null);
-
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const content = event.target?.result as string;
-        const imported = JSON.parse(content);
-        
-        // The catalog app might output { data: { products: [...] } } or just an array
-        let items: any[] = [];
-        if (Array.isArray(imported)) {
-          items = imported;
-        } else if (imported.data && Array.isArray(imported.data.products)) {
-          items = imported.data.products;
-        } else if (Array.isArray(imported.products)) {
-          items = imported.products;
-        }
-
-        if (items.length === 0) {
-          throw new Error('لم يتم العثور على منتجات في الملف (No products found)');
-        }
-
-        let totalProcessed = 0;
-        
-        for (let i = 0; i < items.length; i += 500) {
-          const batch = writeBatch(db);
-          const chunk = items.slice(i, i + 500);
-          
-          chunk.forEach((item: any) => {
-            const data = {
-              name: item.name || '',
-              category: item.category || 'عام',
-              barcode: item.barcode || '',
-              piecesPerBox: parseFloat(item.piecesPerBox || item.piecesPerCarton || 1),
-              quantity: 0,
-              purchasePrice: 0,
-              sellingPrice: 0,
-              boxPurchasePrice: 0,
-              minQuantity: 5,
-              updatedAt: new Date().toISOString(),
-              isDraft: true
-            };
-            
-            const docRef = doc(collection(db, `users/${user.uid}/draft_products`));
-            batch.set(docRef, data);
-          });
-
-          await batch.commit();
-          totalProcessed += chunk.length;
-        }
-
-        setStatus({ type: 'success', msg: `تم استيراد ${totalProcessed} منتج إلى المسودة بنجاح.` });
-      } catch (error: any) {
-        console.error('Catalog Import error:', error);
-        setStatus({ type: 'error', msg: `خطأ في الاستيراد: ${error.message}` });
-      } finally {
-        setIsImportingCatalog(false);
-        if (e.target) e.target.value = '';
-      }
-    };
-    reader.readAsText(file);
   };
 
   const processImport = async (jsonString: string) => {
@@ -373,46 +303,7 @@ export const DataManagement: React.FC<DataManagementProps> = ({ onBack }) => {
           >
             <FileJson size={16} style={{ color: theme.accent }} />
             {isImporting ? t('importing') : t('choose_file_import')}
-            <input type="file" accept=".json" onChange={handleFileImport} className="hidden" disabled={isImporting || isImportingCatalog} />
-          </label>
-        </section>
-
-        {/* Catalog Import section */}
-        <section
-          className="md:col-span-2 p-5 border space-y-4 text-right"
-          style={{ backgroundColor: theme.surface, borderColor: theme.border }}
-        >
-          <div className="flex items-start gap-3">
-            <div
-              className="h-10 w-10 border flex items-center justify-center shrink-0"
-              style={{
-                backgroundColor: theme.surfaceMuted,
-                borderColor: theme.border,
-                color: theme.accent,
-              }}
-            >
-              <PackagePlus size={20} />
-            </div>
-            <div>
-              <h3 className="text-base font-black" style={{ color: theme.text }}>
-                استيراد من كتالوج المنتجات
-              </h3>
-              <p className="text-xs mt-1" style={{ color: theme.textMuted }}>
-                جلب المنتجات من تطبيق الكتالوج الخاص بك. ستوضع المنتجات في خانة "قائمة النقل" (المسودات) لحين تحديد أسعارها.
-              </p>
-            </div>
-          </div>
-          <label
-            className="cursor-pointer w-full py-3 border border-dashed text-xs font-bold flex items-center justify-center gap-2 transition-colors"
-            style={{
-              backgroundColor: theme.surfaceMuted,
-              borderColor: theme.border,
-              color: theme.accent,
-            }}
-          >
-            <Upload size={16} />
-            {isImportingCatalog ? 'جاري الاستيراد...' : 'اختيار ملف الكتالوج (.json)'}
-            <input type="file" accept=".json" onChange={handleCatalogImport} className="hidden" disabled={isImporting || isImportingCatalog} />
+            <input type="file" accept=".json" onChange={handleFileImport} className="hidden" disabled={isImporting} />
           </label>
         </section>
 

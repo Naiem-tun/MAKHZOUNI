@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Minus,
   RotateCcw,
@@ -50,7 +52,8 @@ export const FolioProjectEvaluationView: React.FC<
   const [chartMetric, setChartMetric] = useState<'net' | 'revenue'>('net');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  // Interactive "What-If" simulator controls
+  // Interactive "What-If" simulator controls (collapsed by default for clarity)
+  const [showSimulator, setShowSimulator] = useState<boolean>(false);
   const [salesDeltaPct, setSalesDeltaPct] = useState<number>(0);
   const [expenseDeltaPct, setExpenseDeltaPct] = useState<number>(0);
   const [marginBoostPts, setMarginBoostPts] = useState<number>(0);
@@ -401,8 +404,8 @@ export const FolioProjectEvaluationView: React.FC<
         indexNumber="01"
         kicker="تحديد حجم التجارة والقيمة التشغيلية"
         title="أين يقف مشروعك اليوم في سلّم التجزئة؟"
-        leadLeft="يتم تصنيف حجم التجارة بناءً على وتيرة المبيعات السنوية المُقدّرة من دورات جردك الفعلية، وليس من لقطة يوم واحد عابر."
-        leadRight="تمنحك القيمة التشغيلية تقديراً واقعياً لقيمة النشاط التجاري اليوم (رأس مال البضاعة بسعر التكلفة + مضاعف صافي أرباحك السنوية) دون احتساب العقار أو التجهيزات."
+        leadLeft="تصنيف حجم التجارة حسب المبيعات السنوية المقدّرة من دورات جردك."
+        leadRight="القيمة التشغيلية = مخزون البضاعة بالتكلفة + مضاعف صافي الربح السنوي."
         figureCaption="تصنيف الحجم التجاري بالاعتماد على المبيعات السنوية المُعدّلة حسب عدد أيام كل دورة جرد، ومقارنتها بعتبات التجزئة الغذائية."
         theme={theme}
       >
@@ -652,8 +655,8 @@ export const FolioProjectEvaluationView: React.FC<
         indexNumber="02"
         kicker="تقييم فاعلية المشروع وأدائه"
         title="هل يولّد المالُ المستثمرُ عائداً يستحق الجهد والمخاطرة؟"
-        leadLeft="كثير من المتاجر تبيع يومياً بأرقام تبدو كبيرة لكنها لا تترك عائداً حقيقياً على رأس المال. هنا نقيس الفاعلية عبر 4 ركائز متوازنة: العائد على المخزون، صافي الهامش، سرعة الدوران، وانضباط المصاريف."
-        leadRight="تحديد «أقوى ميزة» و«القيد الرئيسي» يختصر عليك التخمين: بدل إصلاح كل شيء، ركّز جهدك على الركيزة الأضعف لترفع النتيجة الإجمالية فوراً."
+        leadLeft="قياس كفاءة التشغيل الحالية عبر 4 ركائز متساوية."
+        leadRight="معزولة عن المسحوبات الشخصية واتجاه المبيعات."
         figureCaption="تقييم الركائز الأربع مقابل المعايير المرجعية لتجارة التجزئة الغذائية."
         theme={theme}
       >
@@ -1162,7 +1165,7 @@ export const FolioProjectEvaluationView: React.FC<
         kicker="توقع المستقبل ومحاكاة القرارات"
         title="أين يتجه المشروع خلال 6 و12 شهراً قادمة؟"
         leadLeft={evaluation.trajectorySummary}
-        leadRight="بدلاً من رقم واحد جامد، يظهر المسار بثلاثة احتمالات (الحذر، المرجّح، التحسين)، مع محاكي «ماذا لو؟» لاختبار أثر رفع المبيعات أو تقليص المصاريف على ربحك السنوي."
+        leadRight="قارن 3 احتمالات وجرّب محاكي «ماذا لو؟» لاختبار قراراتك."
         figureCaption="الخط المتصل يعكس دورات الجرد السابقة، والخط المتقطع يعرض التوقعات لـ 12 شهراً مع نطاق التفاؤل والحذر."
         theme={theme}
         tableContent={
@@ -1629,17 +1632,21 @@ export const FolioProjectEvaluationView: React.FC<
           })}
         </div>
 
-        {/* Interactive What-If Simulator */}
+        {/* Interactive What-If Simulator (Collapsible) */}
         {simulation && baselineScenario && (
           <div
-            className="border p-5 sm:p-6 space-y-5"
+            className="border"
             style={{
               backgroundColor: theme.surface,
               borderColor: theme.border,
             }}
           >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="space-y-0.5">
+            <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setShowSimulator((v) => !v)}
+                className="flex-1 min-w-[200px] text-right space-y-0.5 cursor-pointer"
+              >
                 <div
                   className="flex items-center gap-2 text-sm font-black"
                   style={{ color: theme.text }}
@@ -1648,20 +1655,37 @@ export const FolioProjectEvaluationView: React.FC<
                   <span>محاكي «ماذا لو؟» لقرارات السنة القادمة</span>
                 </div>
                 <p className="text-xs" style={{ color: theme.textMuted }}>
-                  جرّب تحريك المؤشرات لترى تأثير زيادة المبيعات أو ضبط المصاريف
-                  أو تحسين هامش التوريد على أرباحك السنوية.
+                  {showSimulator
+                    ? 'جرّب تحريك المؤشرات لترى تأثير تعديل المبيعات أو المصاريف أو الهامش.'
+                    : 'اضغط لفتح المحاكي وتجربة أثر تغيير المبيعات أو المصاريف أو السحب الشخصي.'}
                 </p>
-              </div>
+              </button>
 
-              {simulation.isModified && (
+              <div className="flex items-center gap-2 shrink-0">
+                {showSimulator && simulation.isModified && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSalesDeltaPct(0);
+                      setExpenseDeltaPct(0);
+                      setMarginBoostPts(0);
+                      setPersonalDrawDeltaPct(0);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold border cursor-pointer"
+                    style={{
+                      backgroundColor: theme.surfaceMuted,
+                      borderColor: theme.border,
+                      color: theme.text,
+                    }}
+                  >
+                    <RotateCcw size={13} />
+                    <span>إعادة ضبط</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => {
-                    setSalesDeltaPct(0);
-                    setExpenseDeltaPct(0);
-                    setMarginBoostPts(0);
-                    setPersonalDrawDeltaPct(0);
-                  }}
+                  onClick={() => setShowSimulator((v) => !v)}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold border cursor-pointer"
                   style={{
                     backgroundColor: theme.surfaceMuted,
@@ -1669,12 +1693,18 @@ export const FolioProjectEvaluationView: React.FC<
                     color: theme.text,
                   }}
                 >
-                  <RotateCcw size={13} />
-                  <span>إعادة ضبط للوضع الفعلي</span>
+                  <span>{showSimulator ? 'إخفاء' : 'فتح المحاكي'}</span>
+                  {showSimulator ? (
+                    <ChevronUp size={14} />
+                  ) : (
+                    <ChevronDown size={14} />
+                  )}
                 </button>
-              )}
+              </div>
             </div>
 
+            {showSimulator && (
+            <div className="px-5 sm:px-6 pb-5 sm:pb-6 pt-4 border-t space-y-5" style={{ borderColor: theme.border }}>
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               <label className="space-y-2 block">
                 <div className="flex items-center justify-between text-xs">
@@ -1975,6 +2005,8 @@ export const FolioProjectEvaluationView: React.FC<
                 </div>
               )}
             </div>
+            </div>
+            )}
           </div>
         )}
       </FolioSectionShell>

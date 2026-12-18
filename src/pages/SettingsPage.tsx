@@ -49,7 +49,6 @@ export default function SettingsPage() {
     settings,
     updateSettings,
     user,
-    setIsCatalogMode,
     lockApp,
     showToast,
   } = useAppContext();
@@ -214,7 +213,6 @@ export default function SettingsPage() {
   const [tempSettings, setTempSettings] = useState({
     storeName: settings.storeName || 'مخزوني',
     currency: settings.currency || 'د.ت',
-    catalogPin: settings.catalogPin || '0000',
     deleteDataPassword: settings.deleteDataPassword || '1234',
     receiptLogo: settings.receiptLogo || '',
     receiptThankYouMessage: settings.receiptThankYouMessage || '',
@@ -461,35 +459,6 @@ export default function SettingsPage() {
                   }
                   placeholder={t('currency_placeholder')}
                   className="w-full h-11 px-3 border text-sm font-bold text-center outline-none"
-                  style={{
-                    backgroundColor: theme.bg,
-                    borderColor: theme.border,
-                    color: theme.text,
-                  }}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label
-                  className="text-xs font-bold block"
-                  style={{ color: theme.textMuted }}
-                >
-                  {t('catalog_pin') || 'رمز وضع الكتالوج'}
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  maxLength={4}
-                  value={tempSettings.catalogPin}
-                  onChange={(e) =>
-                    setTempSettings((prev) => ({
-                      ...prev,
-                      catalogPin: e.target.value.replace(/[^0-9]/g, ''),
-                    }))
-                  }
-                  placeholder="0000"
-                  className="w-full h-11 px-3 border text-sm font-mono font-bold text-center tracking-[0.5em] outline-none"
                   style={{
                     backgroundColor: theme.bg,
                     borderColor: theme.border,
@@ -1503,7 +1472,8 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        {/* 05: RECEIPT CUSTOMIZATION */}
+        {/* 05: RECEIPT CUSTOMIZATION (Only shown when POS is enabled) */}
+        {Boolean(settings.enablePOS) && (
         <section
           className="border text-right"
           style={{ backgroundColor: theme.surface, borderColor: theme.border }}
@@ -1716,8 +1686,9 @@ export default function SettingsPage() {
             </button>
           </div>
         </section>
+        )}
 
-        {/* 06: ACTIONS & TOOLS */}
+        {/* ACTIONS & TOOLS */}
         <section
           className="border text-right divide-y"
           style={{ backgroundColor: theme.surface, borderColor: theme.border }}
@@ -1730,39 +1701,10 @@ export default function SettingsPage() {
             }}
           >
             <span className="font-mono" style={{ color: theme.accent }}>
-              06
+              {settings.enablePOS ? '06' : '05'}
             </span>
             <span style={{ color: theme.text }}>إجراءات وأدوات النظام</span>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setIsCatalogMode(true)}
-            className="w-full flex items-center justify-between p-4 text-right transition-colors cursor-pointer"
-            style={{ borderColor: theme.border }}
-          >
-            <div className="flex items-center gap-3.5">
-              <div
-                className="h-10 w-10 border flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: theme.surfaceMuted,
-                  borderColor: theme.border,
-                  color: theme.accent,
-                }}
-              >
-                <Lock size={18} />
-              </div>
-              <div>
-                <h3 className="text-sm font-black" style={{ color: theme.accent }}>
-                  {t('enter_catalog_mode') || 'الدخول لوضع الكتالوج'}
-                </h3>
-                <p className="text-[11px] mt-0.5" style={{ color: theme.textMuted }}>
-                  {t('catalog_mode_desc') || 'يعرض المنتجات والأسعار للعملاء'}
-                </p>
-              </div>
-            </div>
-            <ChevronLeft size={16} style={{ color: theme.textMuted }} />
-          </button>
 
           {menuItems.map((item) => (
             <button

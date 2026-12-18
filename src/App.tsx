@@ -94,23 +94,18 @@ import { OperationType, Supplier } from "./types";
 import Dashboard from "./pages/Dashboard";
 import Products from "./pages/Products";
 import POSInvoice from "./pages/POSInvoice";
-import MonitoredProducts from "./pages/MonitoredProducts";
 import ShoppingList from "./pages/ShoppingList";
 import Expenses from "./pages/Expenses";
 import Inventory from "./pages/Inventory";
 import Suppliers from "./pages/Suppliers";
 import Debts from "./pages/Debts";
 import InvoiceCalculator from "./pages/InvoiceCalculator";
-import CatalogMode from "./pages/CatalogMode";
-import DraftProducts from "./pages/DraftProducts";
 
 // Heavy Pages (Lazy loaded)
 const Analytics = lazy(() => import("./pages/Analytics"));
 const CategoryAnalysis = lazy(() => import("./pages/CategoryAnalysis"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
-const AuditLogs = lazy(() => import("./pages/AuditLogs"));
 const Invoices = lazy(() => import("./pages/Invoices"));
-const CustomerTracking = lazy(() => import("./pages/CustomerTracking"));
 
 
 function AppContent() {
@@ -127,8 +122,6 @@ function AppContent() {
     showToast,
     isSessionSummaryOpen,
     setIsSessionSummaryOpen,
-    isCatalogMode,
-    setIsCatalogMode,
     activeTab,
     setActiveTab,
     isAppLocked,
@@ -199,12 +192,13 @@ function AppContent() {
   const allTabs = [
     { id: "dashboard", label: t("dashboard"), icon: LayoutDashboard },
     { id: "products", label: t("products"), icon: Package },
-    { id: "customer-tracking", label: "حساب الحرفاء", icon: UserCheck },
     { id: "suppliers", label: t("suppliers"), icon: Truck },
     { id: "debts", label: t("debts"), icon: BookOpen },
     { id: "expenses", label: t("expenses"), icon: Wallet },
     { id: "inventory", label: t("inventory"), icon: ClipboardCheck },
-    { id: "invoices", label: t("sales_reports") || "تقارير المبيعات", icon: Coins },
+    ...(settings.enablePOS === true
+      ? [{ id: "invoices", label: t("sales_reports") || "تقارير المبيعات", icon: Coins }]
+      : []),
     { id: "reports", label: t("reports"), icon: BarChart3 },
     { id: "category-analysis", label: "تحليل الفئات والسلع", icon: Layers },
 
@@ -223,28 +217,16 @@ function AppContent() {
 
     // Bottom standalone tabs
     { id: "settings", label: t("settings"), icon: Settings },
-    { id: "draft-products", label: "قائمة النقل", icon: PackagePlus },
-    { id: "monitored-products", label: "المنتجات تحت المراقبة", icon: Eye },
-    { id: "audit-logs", label: t("audit_logs") || "سجل النشاطات", icon: Activity },
-    {
-      id: "catalog-mode",
-      label: t("catalog_mode") || "وضع الكتالوج",
-      icon: BookImage,
-    },
   ];
 
   const mainPagesTabs = allTabs.filter((tab) =>
     [
       "dashboard",
       "products",
-      "customer-tracking",
       "suppliers",
       "debts",
       "expenses",
       "inventory",
-      "invoices",
-      "reports",
-      "category-analysis",
     ].includes(tab.id),
   );
   const toolbarTabs = allTabs.filter((tab) =>
@@ -257,7 +239,6 @@ function AppContent() {
       ![
         "dashboard",
         "products",
-        "customer-tracking",
         "suppliers",
         "debts",
         "inventory",
@@ -301,10 +282,6 @@ function AppContent() {
   };
 
   const showSplash = loading || (!!user && !isDataLoaded);
-
-  if (user && isCatalogMode) {
-    return <CatalogMode />;
-  }
 
   return (
     <>
@@ -481,7 +458,6 @@ function AppContent() {
                 <div className={activeTab === "products" ? "block" : "hidden"}>
                   {mountedTabs.has("products") && <Products />}
                 </div>
-                {activeTab === "customer-tracking" && <CustomerTracking />}
                 {activeTab === "suppliers" && <Suppliers />}
                 {activeTab === "debts" && <Debts />}
                 <div className={activeTab === "inventory" ? "block" : "hidden"}>
@@ -490,10 +466,8 @@ function AppContent() {
                 {activeTab === "reports" && <Analytics />}
                 {activeTab === "category-analysis" && <CategoryAnalysis />}
                 {activeTab === "expenses" && <Expenses />}
-                {activeTab === "invoices" && <Invoices />}
+                {activeTab === "invoices" && settings.enablePOS === true && <Invoices />}
                 {activeTab === "shopping-list" && <ShoppingList />}
-                {activeTab === "draft-products" && <DraftProducts />}
-                {activeTab === "monitored-products" && <MonitoredProducts />}
                 <div
                   className={
                     activeTab === "pos" ? "block" : "hidden"
@@ -514,7 +488,6 @@ function AppContent() {
                   )}
                 </div>
                 {activeTab === "settings" && <SettingsPage />}
-                {activeTab === "audit-logs" && <AuditLogs />}
               </div>
             </Suspense>
           </main>

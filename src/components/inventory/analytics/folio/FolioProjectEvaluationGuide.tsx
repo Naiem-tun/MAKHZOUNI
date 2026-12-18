@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
   ShieldCheck,
   Target,
@@ -60,6 +62,7 @@ interface DirectiveItem {
 export const FolioProjectEvaluationGuide: React.FC<
   FolioProjectEvaluationGuideProps
 > = ({ evaluation, theme, settings, showFinancials }) => {
+  const [showLinkMap, setShowLinkMap] = useState(false);
   const baseline = evaluation.scenarios.find((s) => s.id === 'baseline') || null;
   const safeAnnualNet = Math.max(0, evaluation.annualizedNetProfit);
   const revenueDiff = baseline
@@ -470,26 +473,47 @@ export const FolioProjectEvaluationGuide: React.FC<
       </div>
 
       {/* =================================================================
-          PART C — كيف ترتبط كل أرقام الصفحة ببعضها؟ (4 CONNECTED STEPS)
+          PART C — كيف ترتبط كل أرقام الصفحة ببعضها؟ (COLLAPSIBLE, DEFAULT CLOSED)
           ================================================================= */}
-      <div
-        className="px-5 sm:px-6 pt-5 pb-2 space-y-1"
-        style={{ backgroundColor: theme.surface }}
+      <button
+        type="button"
+        onClick={() => setShowLinkMap((v) => !v)}
+        className="w-full px-5 sm:px-6 py-4 flex items-center justify-between gap-3 text-right transition-colors cursor-pointer"
+        style={{
+          backgroundColor: theme.surface,
+          borderBottom: showLinkMap ? `1px solid ${theme.border}` : 'none',
+        }}
       >
-        <div
-          className="text-[11px] font-bold font-mono"
-          style={{ color: theme.accent }}
-        >
-          ثالثاً · كيف استُنتجت هذه الأرقام؟
+        <div className="space-y-0.5">
+          <div
+            className="text-[11px] font-bold font-mono"
+            style={{ color: theme.accent }}
+          >
+            ثالثاً · كيف استُنتجت هذه الأرقام؟
+          </div>
+          <div
+            className="text-sm sm:text-base font-black"
+            style={{ color: theme.text }}
+          >
+            {showLinkMap
+              ? 'إخفاء خريطة الربط والمعادلات (4 خطوات)'
+              : 'عرض خريطة الربط والمعادلات (4 خطوات)'}
+          </div>
         </div>
-        <h3
-          className="text-sm sm:text-base font-black"
-          style={{ color: theme.text }}
+        <span
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold border shrink-0"
+          style={{
+            borderColor: theme.border,
+            backgroundColor: theme.surfaceMuted,
+            color: theme.text,
+          }}
         >
-          خريطة الربط الكاملة بين أقسام الصفحة (4 خطوات متسلسلة)
-        </h3>
-      </div>
+          <span>{showLinkMap ? 'إخفاء' : 'عرض التفاصيل'}</span>
+          {showLinkMap ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </span>
+      </button>
 
+      {showLinkMap && (
       <div
         className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0"
         style={{ borderColor: theme.border }}
@@ -1043,6 +1067,7 @@ export const FolioProjectEvaluationGuide: React.FC<
           </div>
         </div>
       </div>
+      )}
     </section>
   );
 };
