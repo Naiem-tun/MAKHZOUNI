@@ -456,6 +456,9 @@ export interface ProjectEvaluationMetrics {
   valuationLow: number;
   valuationHigh: number;
   valuationMultiplier: number;
+  valuationMultBase: number;
+  valuationMultEffectivenessBonus: number;
+  valuationMultTrajectoryAdj: number;
   // Effectiveness
   effectivenessScore: number; // 0..100
   effectivenessVerdict: string;
@@ -463,6 +466,8 @@ export interface ProjectEvaluationMetrics {
   netMarginPct: number;
   grossMarginPct: number;
   expenseLoadPct: number;
+  turnoverAnnualTurns: number;
+  frozenCapitalPct: number;
   strongestAsset: string;
   mainBottleneck: string;
   pillars: EffectivenessPillar[];
@@ -480,6 +485,15 @@ export interface ProjectEvaluationMetrics {
   retentionAlertMessage: string;
   // Future Forecast
   monthlyGrowthRatePct: number;
+  rawMonthlyGrowthPct: number;
+  growthConstrainedByDraws: boolean;
+  trendFirstLabel: string | null;
+  trendFirstMonthlyRev: number;
+  trendLastLabel: string | null;
+  trendLastMonthlyRev: number;
+  trendSpanDays: number;
+  trendRawChangePct: number;
+  baselineProjectedStockDelta: number;
   trajectoryDirection: 'up' | 'flat' | 'down';
   trajectoryLabel: string;
   trajectorySummary: string;

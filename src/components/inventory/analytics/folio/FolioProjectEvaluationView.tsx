@@ -16,6 +16,7 @@ import { formatCurrency } from '../../../../lib/utils';
 import { UserSettings } from '../../../../types';
 import { ProjectEvaluationMetrics } from '../types';
 import { FolioSectionShell } from './FolioPrimitives';
+import { FolioProjectEvaluationGuide } from './FolioProjectEvaluationGuide';
 import { FolioTheme } from './folioTypes';
 
 interface FolioProjectEvaluationViewProps {
@@ -287,7 +288,7 @@ export const FolioProjectEvaluationView: React.FC<
                 className="text-[11px] font-bold"
                 style={{ color: theme.textMuted }}
               >
-                مؤشر فاعلية المشروع
+                كفاءة التشغيل الحالية
               </div>
               <div
                 className="text-2xl font-black font-mono tabular-nums"
@@ -383,6 +384,14 @@ export const FolioProjectEvaluationView: React.FC<
           </div>
         )}
       </div>
+
+      {/* Unified Full-Page Reading Guide */}
+      <FolioProjectEvaluationGuide
+        evaluation={evaluation}
+        theme={theme}
+        settings={settings}
+        showFinancials={showFinancials}
+      />
 
       {/* =====================================================================
           SECTION 01 — BUSINESS SCALE, RUN-RATE & OPERATIONAL VALUATION

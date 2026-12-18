@@ -2140,15 +2140,26 @@ export function useInventoryAnalyticsData({
     // 3. Trend & Monthly Growth Rate (use measured intervals when > 2 reports, and cap by retained capital)
     const trendSamples = samples.length > 2 ? samples.slice(1) : samples;
     let rawMonthlyGrowthPct = 0;
+    let trendFirstLabel: string | null = null;
+    let trendFirstMonthlyRev = 0;
+    let trendLastLabel: string | null = null;
+    let trendLastMonthlyRev = 0;
+    let trendSpanDays = 0;
+    let trendRawChangePct = 0;
     if (trendSamples.length >= 2) {
       const tFirst = trendSamples[0];
       const tLast = trendSamples[trendSamples.length - 1];
+      trendFirstLabel = tFirst.label;
+      trendFirstMonthlyRev = roundMoney(tFirst.monthlyRev);
+      trendLastLabel = tLast.label;
+      trendLastMonthlyRev = roundMoney(tLast.monthlyRev);
       const firstRev = Math.max(1, tFirst.monthlyRev);
       const lastRev = tLast.monthlyRev;
-      const trendSpanDays = Math.max(
+      trendSpanDays = Math.max(
         1,
         Math.round(Math.abs(tLast.timestamp - tFirst.timestamp) / (1000 * 60 * 60 * 24))
       );
+      trendRawChangePct = Number((((lastRev - firstRev) / firstRev) * 100).toFixed(1));
       const monthsElapsed = Math.max(1, trendSpanDays / 30);
       const rawPct = ((lastRev - firstRev) / firstRev / monthsElapsed) * 100 * 0.75;
       rawMonthlyGrowthPct = Number(Math.max(-3.0, Math.min(2.5, rawPct)).toFixed(2));
@@ -2311,10 +2322,13 @@ export function useInventoryAnalyticsData({
     }
 
     // 5. Business Operational Valuation (Stock at Cost + Annual Net Profit Multiplier)
+    const valuationMultBase = 1.2;
+    const valuationMultEffectivenessBonus =
+      effectivenessScore >= 80 ? 0.8 : effectivenessScore >= 60 ? 0.45 : 0.1;
+    const valuationMultTrajectoryAdj =
+      trajectoryDirection === 'up' ? 0.3 : trajectoryDirection === 'down' ? -0.2 : 0;
     const baseMult =
-      1.2 +
-      (effectivenessScore >= 80 ? 0.8 : effectivenessScore >= 60 ? 0.45 : 0.1) +
-      (trajectoryDirection === 'up' ? 0.3 : trajectoryDirection === 'down' ? -0.2 : 0);
+      valuationMultBase + valuationMultEffectivenessBonus + valuationMultTrajectoryAdj;
     const valuationMultiplier = Number(Math.max(1.0, Math.min(2.5, baseMult)).toFixed(2));
     const safeAnnualNet = Math.max(0, annualizedNetProfit);
     const valuationLow = roundMoney(currentStockCapital + safeAnnualNet * 1.0);
@@ -2465,12 +2479,17 @@ export function useInventoryAnalyticsData({
       valuationLow,
       valuationHigh,
       valuationMultiplier,
+      valuationMultBase,
+      valuationMultEffectivenessBonus,
+      valuationMultTrajectoryAdj,
       effectivenessScore,
       effectivenessVerdict,
       roiAnnualPct,
       netMarginPct,
       grossMarginPct,
       expenseLoadPct,
+      turnoverAnnualTurns: turnoverTurns,
+      frozenCapitalPct: frozenPct,
       strongestAsset,
       mainBottleneck,
       pillars,
@@ -2486,6 +2505,17 @@ export function useInventoryAnalyticsData({
       retentionAlertTitle,
       retentionAlertMessage,
       monthlyGrowthRatePct,
+      rawMonthlyGrowthPct,
+      growthConstrainedByDraws,
+      trendFirstLabel,
+      trendFirstMonthlyRev,
+      trendLastLabel,
+      trendLastMonthlyRev,
+      trendSpanDays,
+      trendRawChangePct,
+      baselineProjectedStockDelta: roundMoney(
+        baselineScen.projectedEndStock - currentStockCapital
+      ),
       trajectoryDirection,
       trajectoryLabel,
       trajectorySummary,
