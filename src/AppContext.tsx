@@ -15,6 +15,19 @@ interface Toast {
   type: 'success' | 'error' | 'info';
 }
 
+export interface ActiveSupplierSession {
+  id: string;
+  name: string;
+  sessionId: string;
+  sessionStartedAt?: number;
+  sessionTotal?: number;
+  visitDays?: number[];
+  withInvoice?: boolean;
+}
+
+export const createSupplierSessionId = () =>
+  `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
 interface AppContextType {
   user: User | null;
   loading: boolean;
@@ -27,8 +40,8 @@ interface AppContextType {
   setLanguage: (lang: 'ar' | 'en') => void;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
   categories: Category[];
-  activeSupplier: { id: string; name: string; sessionTotal?: number; visitDays?: number[]; withInvoice?: boolean } | null;
-  setActiveSupplier: React.Dispatch<React.SetStateAction<{ id: string; name: string; sessionTotal?: number; visitDays?: number[]; withInvoice?: boolean } | null>>;
+  activeSupplier: ActiveSupplierSession | null;
+  setActiveSupplier: React.Dispatch<React.SetStateAction<ActiveSupplierSession | null>>;
   isSessionSummaryOpen: boolean;
   setIsSessionSummaryOpen: (val: boolean) => void;
   activeTab: string;
@@ -96,9 +109,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [activeSupplier, setActiveSupplier] = useState<{ id: string; name: string; sessionTotal?: number; visitDays?: number[]; withInvoice?: boolean } | null>(() => {
+  const [activeSupplier, setActiveSupplier] = useState<ActiveSupplierSession | null>(() => {
     const saved = localStorage.getItem('active_supplier_session');
-    return saved ? JSON.parse(saved) : null;
+    if (!saved) return null;
+    try {
+      const parsed = JSON.parse(saved);
+      if (!parsed || !parsed.id) return null;
+      return {
+        ...parsed,
+        sessionId: parsed.sessionId || createSupplierSessionId(),
+        sessionStartedAt: parsed.sessionStartedAt || Date.now(),
+      };
+    } catch {
+      return null;
+    }
   });
   const [isSessionSummaryOpen, setIsSessionSummaryOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('products');

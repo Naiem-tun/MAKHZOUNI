@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { X, Search, Truck, FileText, Banknote, ArrowRight } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useTranslation } from 'react-i18next';
-import { useAppContext } from '../AppContext';
+import { useAppContext, createSupplierSessionId } from '../AppContext';
 import { useSupplierSession } from '../hooks/useSupplierSession';
 import { useFolioTheme } from './folio/FolioPageChrome';
 
@@ -39,7 +39,14 @@ export function SupplierSelector() {
       const detail = (e as CustomEvent<PendingSupplierPrompt>).detail;
       if (!detail?.id) return;
       if (!taxRadarEnabled) {
-        setActiveSupplier({ id: detail.id, name: detail.name, visitDays: detail.visitDays });
+        setActiveSupplier({
+          id: detail.id,
+          name: detail.name,
+          visitDays: detail.visitDays,
+          sessionId: createSupplierSessionId(),
+          sessionStartedAt: Date.now(),
+          sessionTotal: 0,
+        });
         return;
       }
       setPendingSupplier({ ...detail, fromDirectCard: true });
@@ -66,6 +73,9 @@ export function SupplierSelector() {
       name: pendingSupplier.name,
       visitDays: pendingSupplier.visitDays,
       withInvoice,
+      sessionId: createSupplierSessionId(),
+      sessionStartedAt: Date.now(),
+      sessionTotal: 0,
     });
     setPendingSupplier(null);
     setIsSupplierSelectorOpen(false);
@@ -246,7 +256,14 @@ export function SupplierSelector() {
                           type="button"
                           onClick={() => {
                             if (!taxRadarEnabled) {
-                              setActiveSupplier({ id: s.id!, name: s.name, visitDays: s.visitDays });
+                              setActiveSupplier({
+                                id: s.id!,
+                                name: s.name,
+                                visitDays: s.visitDays,
+                                sessionId: createSupplierSessionId(),
+                                sessionStartedAt: Date.now(),
+                                sessionTotal: 0,
+                              });
                               setIsSupplierSelectorOpen(false);
                               return;
                             }

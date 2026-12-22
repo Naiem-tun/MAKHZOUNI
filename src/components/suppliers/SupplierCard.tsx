@@ -5,6 +5,7 @@ import { Supplier, Debt } from '../../types';
 import { formatCurrency } from '../../lib/utils';
 import { FolioTheme } from '../inventory/analytics/folio/folioTypes';
 import { resolveFolioTheme } from '../folio/FolioPageChrome';
+import { createSupplierSessionId } from '../../AppContext';
 
 interface SupplierCardProps {
   supplier: Supplier & {
@@ -325,7 +326,14 @@ export function SupplierCard({
                       }),
                     );
                   } else {
-                    setActiveSupplier({ id: s.id!, name: s.name, visitDays: s.visitDays });
+                    setActiveSupplier({
+                      id: s.id!,
+                      name: s.name,
+                      visitDays: s.visitDays,
+                      sessionId: createSupplierSessionId(),
+                      sessionStartedAt: Date.now(),
+                      sessionTotal: 0,
+                    });
                   }
                 }}
                 className="w-9 h-9 flex items-center justify-center border transition-colors cursor-pointer"

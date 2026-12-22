@@ -1,5 +1,5 @@
 import React, { useState, useMemo, memo, useEffect } from 'react';
-import { collection, onSnapshot, query, limit, orderBy, where, doc, deleteDoc, updateDoc, getDoc, addDoc, increment, writeBatch } from 'firebase/firestore';
+import { collection, onSnapshot, query, limit, orderBy, where, doc, deleteDoc, updateDoc, getDoc, addDoc, increment, writeBatch, serverTimestamp } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAppContext } from '../AppContext';
 import { syncTracker } from '../lib/syncTracker';
@@ -21,7 +21,7 @@ import {
   ArrowUpLeft,
   AlertTriangle
 } from 'lucide-react';
-import { cn, formatCurrency, safeDispatchEvent, safeParseDate, formatAppDate, cleanQuantity, formatQuantity, sanitizeProduct } from '../lib/utils';
+import { cn, formatCurrency, safeDispatchEvent, safeParseDate, formatAppDate, cleanQuantity, formatQuantity, sanitizeProduct, roundMoney } from '../lib/utils';
 import { filterActiveSupplierTransactions, getSuppliersCycleStartInfo } from '../lib/supplierCycle';
 import { Product, Transaction, OperationType, Supplier } from '../types';
 import { handleFirestoreError } from '../lib/utils';
@@ -35,10 +35,11 @@ import {
 import { useFolioTheme } from '../components/folio/FolioPageChrome';
 import { calculatePurchaseVariance } from '../lib/purchaseVarianceCalculator';
 import { calculateTaxRadar } from '../lib/taxRadar';
+import { PRICE_HIKE_COUNTER_DOC_PATH } from '../lib/priceHikeTracker';
 
 import { useTranslation } from 'react-i18next';
 const Dashboard = memo(() => {
-  const { user, settings, showToast, setActiveTab } = useAppContext();
+  const { user, settings, showToast, setActiveTab, activeSupplier, setActiveSupplier } = useAppContext();
   const { t } = useTranslation();
   const [products, setProducts] = useState<Product[]>(() => {
     if (!user) return [];
@@ -232,6 +233,9 @@ const Dashboard = memo(() => {
           price: cleanQtyAdded > 0 ? (data.amount / cleanQtyAdded) : 0,
           supplierId: data.supplierId || null,
           supplierName: data.supplierName || null,
+          sessionId: data.sessionId || null,
+          withInvoice: typeof data.withInvoice === 'boolean' ? data.withInvoice : null,
+          priceHikeImpact: Number(data.priceHikeImpact || 0),
           date: parsedDate,
           unit: data.unit || 'piece',
           piecesPerBox: data.piecesPerBox || 1,
@@ -439,6 +443,26 @@ const Dashboard = memo(() => {
     if (!user) return;
     setDeletingPurchaseId(null);
 
+    const purchaseDateMs =
+      purchase.date instanceof Date
+        ? purchase.date.getTime()
+        : purchase.date
+          ? safeParseDate(purchase.date).getTime()
+          : 0;
+
+    const isCurrentOpenSession = Boolean(
+      activeSupplier &&
+      purchase.supplierId &&
+      purchase.supplierId === activeSupplier.id &&
+      (
+        (purchase.sessionId && activeSupplier.sessionId && purchase.sessionId === activeSupplier.sessionId) ||
+        (!purchase.sessionId && activeSupplier.sessionStartedAt && purchaseDateMs >= activeSupplier.sessionStartedAt)
+      )
+    );
+
+    const purchaseAmount = Number(purchase.amount || 0);
+    const qtyToReverse = Number(purchase.quantityChange || 0);
+
     try {
       const batch = writeBatch(db);
 
@@ -446,25 +470,45 @@ const Dashboard = memo(() => {
       const purchaseRef = doc(db, `users/${user.uid}/purchases`, purchase.id);
       batch.delete(purchaseRef);
       
-      // 2. Update product quantity
+      // 2. Reverse product quantity (and posQuantity if tracked on the product)
       if (purchase.productId) {
         const productRef = doc(db, `users/${user.uid}/products`, purchase.productId);
+        const existingProduct = products.find(p => p.id === purchase.productId);
+        const stockUpdate: Record<string, any> = {
+          quantity: increment(-qtyToReverse),
+        };
+        if (existingProduct && typeof existingProduct.posQuantity === 'number') {
+          stockUpdate.posQuantity = increment(-qtyToReverse);
+        }
         // نستخدم set مع merge لتجنب الحاجة للاتصال بالإنترنت لفحص وجود المنتج (getDoc)
-        batch.set(productRef, { quantity: increment(-(purchase.quantityChange || 0)) }, { merge: true });
+        batch.set(productRef, stockUpdate, { merge: true });
       }
 
-      // 3. Add supplier refund transaction
-      if (purchase.supplierId && purchase.amount > 0) {
+      // 2b. Reverse price hike impact counter if applicable
+      const hikeImpact = Number(purchase.priceHikeImpact || 0);
+      if (hikeImpact > 0) {
+        const counterRef = doc(db, PRICE_HIKE_COUNTER_DOC_PATH(user.uid));
+        batch.set(counterRef, { currentAmount: increment(-hikeImpact), lastUpdated: serverTimestamp() }, { merge: true });
+      }
+
+      // 3. Only add a negative supplier refund transaction if this purchase belongs to a CLOSED session.
+      // For purchases in the currently open session, subtract from activeSupplier.sessionTotal instead.
+      if (!isCurrentOpenSession && purchase.supplierId && purchaseAmount > 0) {
         const supplierTxRef = doc(collection(db, `users/${user.uid}/supplierTransactions`));
-        batch.set(supplierTxRef, {
+        const refundNoteBase = t('purchase_deleted_refund') || 'استرجاع بسبب حذف مشتريات';
+        const refundTx: Record<string, any> = {
           supplierId: purchase.supplierId,
-          amount: -(purchase.amount),
+          amount: -purchaseAmount,
           date: new Date(),
-          note: t('purchase_deleted_refund') || 'استرجاع بسبب حذف مشتريات',
+          note: purchase.productName ? `${refundNoteBase} (${purchase.productName})` : refundNoteBase,
           archived: false,
           createdAt: new Date(),
           updatedAt: new Date(),
-        });
+        };
+        if (typeof purchase.withInvoice === 'boolean') {
+          refundTx.withInvoice = purchase.withInvoice;
+        }
+        batch.set(supplierTxRef, refundTx);
       }
       
       // 4. Log audit
@@ -474,14 +518,42 @@ const Dashboard = memo(() => {
         entityType: 'purchase',
         entityId: purchase.id,
         entityName: purchase.productName || 'منتج غير معروف',
-        details: `حذف عملية شراء بقيمة: ${purchase.amount || 0}`,
+        details: isCurrentOpenSession
+          ? `حذف عملية شراء من الحصة المفتوحة بقيمة: ${purchaseAmount}`
+          : `حذف عملية شراء بقيمة: ${purchaseAmount}`,
         timestamp: new Date(),
       });
       
-      // Commit the transaction
-      await syncTracker.track(batch.commit());
+      const prevSessionTotal = activeSupplier?.sessionTotal ?? 0;
+      const shouldUpdateSession = isCurrentOpenSession && Boolean(activeSupplier);
+      if (shouldUpdateSession && activeSupplier) {
+        setActiveSupplier(prev => {
+          if (!prev || prev.id !== activeSupplier.id) return prev;
+          return {
+            ...prev,
+            sessionTotal: Math.max(0, roundMoney((prev.sessionTotal || 0) - purchaseAmount)),
+          };
+        });
+      }
       
-      showToast(t('item_deleted_success') || 'تم الحذف وتحديث الكمية بنجاح', 'success');
+      // Commit the batch
+      try {
+        await syncTracker.track(batch.commit());
+      } catch (commitError) {
+        if (shouldUpdateSession && activeSupplier) {
+          setActiveSupplier(prev => {
+            if (!prev || prev.id !== activeSupplier.id) return prev;
+            return { ...prev, sessionTotal: prevSessionTotal };
+          });
+        }
+        throw commitError;
+      }
+
+      if (shouldUpdateSession) {
+        showToast('تم حذف العملية وخصم المبلغ من إجمالي الحصة المفتوحة', 'success');
+      } else {
+        showToast(t('item_deleted_success') || 'تم الحذف وتحديث الكمية بنجاح', 'success');
+      }
     } catch (error) {
       console.error('Error deleting purchase:', error);
       showToast(t('error_deleting') || 'حدث خطأ أثناء الحذف', 'error');

@@ -5,7 +5,7 @@ import { collection, onSnapshot, addDoc, updateDoc, deleteDoc, doc, serverTimest
 import { db } from '../lib/firebase';
 import { Product, OperationType } from '../types';
 import { syncTracker } from '../lib/syncTracker';
-import { handleFirestoreError, cn, cleanQuantity, formatQuantity, sanitizeProduct } from '../lib/utils';
+import { handleFirestoreError, cn, cleanQuantity, formatQuantity, sanitizeProduct, roundMoney } from '../lib/utils';
 import { logAudit } from '../lib/auditLogger';
 import { 
   AlertCircle,
@@ -191,7 +191,7 @@ export default function Products() {
 
     // Update session total & close modal immediately for zero-lag UI
     if (supplierSnapshot) {
-      setActiveSupplier(prev => prev ? { ...prev, sessionTotal: (prev.sessionTotal || 0) + purchaseAmount } : null);
+      setActiveSupplier(prev => prev ? { ...prev, sessionTotal: roundMoney((prev.sessionTotal || 0) + purchaseAmount) } : null);
     }
     setIsQuantityModalOpen(false);
     setQuantityProduct(null);
@@ -219,6 +219,8 @@ export default function Products() {
           piecesPerBox: targetProduct.piecesPerBox || 1,
           supplierId: supplierSnapshot?.id || null,
           supplierName: supplierSnapshot?.name || null,
+          sessionId: supplierSnapshot?.sessionId || null,
+          withInvoice: typeof supplierSnapshot?.withInvoice === 'boolean' ? supplierSnapshot.withInvoice : null,
           date: Timestamp.now(),
         });
 
@@ -347,6 +349,8 @@ export default function Products() {
             priceHikeImpact: impact,
             supplierId: activeSupplier?.id || null,
             supplierName: activeSupplier?.name || null,
+            sessionId: activeSupplier?.sessionId || null,
+            withInvoice: typeof activeSupplier?.withInvoice === 'boolean' ? activeSupplier.withInvoice : null,
             date: Timestamp.now(),
           });
 
@@ -356,7 +360,7 @@ export default function Products() {
           }
 
           if (activeSupplier) {
-            setActiveSupplier(prev => prev ? { ...prev, sessionTotal: (prev.sessionTotal || 0) + purchaseAmount } : null);
+            setActiveSupplier(prev => prev ? { ...prev, sessionTotal: roundMoney((prev.sessionTotal || 0) + purchaseAmount) } : null);
           }
         }
         
