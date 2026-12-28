@@ -192,7 +192,7 @@ async function categoryAnalysis({ category, type }: { category?: string; type?: 
     const expected = sum('expectedProfit');
     return {
       name, items: list.length, pieces: round(sum('qty')), capital: round(capital),
-      expectedProfit: round(expected), marginPct: capital ? round((expected / capital) * 100) : 0,
+      expectedProfit: round(expected), marginPct: round(avgMargin), // متوسط هوامش الأصناف، كما في التطبيق
     };
   }).sort((a, b) => b.capital - a.capital);
 
