@@ -177,7 +177,8 @@ async function searchProducts({ query, queries, lowStock }: { query?: string; qu
       products: list.slice(0, limit).map((p) => ({
         productId: p.id, name: p.name, barcode: p.barcode, category: p.category,
         quantity: clean(p.quantity), minQuantity: p.minQuantity, piecesPerBox: p.piecesPerBox,
-        purchasePrice: p.purchasePrice, sellingPrice: p.sellingPrice,
+        purchasePrice: p.purchasePrice, boxPurchasePrice: p.boxPurchasePrice ?? null,
+        sellingPrice: p.sellingPrice,
       })),
     };
   };
@@ -341,7 +342,8 @@ async function addStock({ items, supplierName, withInvoice, confirmationCode }: 
     supplier: supplier?.name || null, withInvoice: !!withInvoice, total,
     lines: lines.map((l) => ({
       name: l.p.name, boxes: l.boxes, pieces: l.pieces, addedPieces: l.qty,
-      piecePrice: l.price, previousPrice: l.previous, amount: l.amount,
+      piecePrice: l.price, previousPrice: l.previous, boxPurchasePrice: l.boxPrice,
+      storedBoxPurchasePrice: l.p.boxPurchasePrice ?? null, amount: l.amount,
       stockBefore: clean(l.p.quantity), stockAfter: clean((l.p.quantity || 0) + l.qty),
     })),
   };
@@ -382,6 +384,59 @@ async function addStock({ items, supplierName, withInvoice, confirmationCode }: 
   await batch.commit();
   productCache = null;
   return { saved: true, ...preview };
+}
+
+// ───────── نسخة جديدة من منتج بسعر جديد ─────────
+async function duplicateProduct({ productId, boxPurchasePrice, sellingPrice, confirmationCode }: any) {
+  const source = (await productsById([productId])).get(productId);
+  if (!source) throw new UserError('منتج غير موجود. ابحث عنه أولاً.');
+  const perBox = source.piecesPerBox || 1;
+  const boxPrice = round(boxPurchasePrice);
+  const price = round(boxPrice / perBox);
+  if (!(price > 0)) throw new UserError('سعر شراء الكرتونة مطلوب');
+  const selling = sellingPrice === undefined ? source.sellingPrice : round(sellingPrice);
+  if (sellingPrice !== undefined && !(selling > 0)) throw new UserError('سعر البيع غير صالح');
+
+  const copies = (await allProducts()).filter((p) => groupKey(p) === groupKey(source));
+  // إذا وجدت نسخة بنفس السعرين فلا حاجة لنسخة أخرى
+  const same = copies.find(
+    (p) => (p.piecesPerBox || 1) === perBox && round(p.boxPurchasePrice) === boxPrice && p.sellingPrice === selling,
+  );
+  if (same) {
+    return { saved: false, existingProductId: same.id, note: 'توجد نسخة بنفس السعرين. استعملها.' };
+  }
+
+  // الرمز يتغير إذا تغيرت الأسعار أو النسخ، فلا تتكرر العملية
+  const code = createHash('sha256')
+    .update(JSON.stringify([source.id, boxPrice, price, selling, perBox, copies.map((p) => p.id).sort()]))
+    .digest('hex').slice(0, 16);
+  const preview = {
+    name: source.name, piecesPerBox: perBox, newStock: 0,
+    original: {
+      boxPurchasePrice: source.boxPurchasePrice ?? null,
+      purchasePrice: source.purchasePrice, sellingPrice: source.sellingPrice,
+    },
+    copy: { boxPurchasePrice: boxPrice, purchasePrice: price, sellingPrice: selling },
+  };
+  if (confirmationCode !== code) {
+    return { saved: false, preview, confirmationCode: code, next: 'اعرض المعاينة على صاحب المحل. لا تنفذ إلا بعد موافقته الصريحة.' };
+  }
+
+  const { id: _id, ...data } = source;
+  const doc = userRef().collection('products').doc(`mcp_copy_${code}`);
+  await doc.create({
+    ...data,
+    purchasePrice: price,
+    boxPurchasePrice: boxPrice,
+    ...(data.costPrice !== undefined && { costPrice: price }),
+    ...(selling !== undefined && { sellingPrice: selling }),
+    quantity: 0,
+    posQuantity: 0,
+    createdAt: typeof data.createdAt === 'string' ? new Date().toISOString() : Timestamp.now(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  productCache = null;
+  return { saved: true, productId: doc.id, ...preview };
 }
 
 // ───────── مسودة الجرد (لا تغير المخزون) ─────────
@@ -449,6 +504,8 @@ const TOOLS = [
   { name: 'add_stock', description: 'تسجيل شراء: إضافة كمية لمنتجات موجودة. استدعها أولاً بدون confirmationCode للمعاينة، ثم بالرمز بعد موافقة صاحب المحل. اسأله عن المورد والسعر والفاتورة ولا تخمن.',
     inputSchema: obj({ items: { type: 'array', items: obj({ productId: str, boxes: { type: 'number' }, pieces: { type: 'number' }, piecePrice: { type: 'number' } }, ['productId']) },
       supplierName: str, withInvoice: { type: 'boolean' }, confirmationCode: str }, ['items']), annotations: write, run: addStock },
+  { name: 'duplicate_product', description: 'إنشاء نسخة جديدة من منتج بسعر شراء كرتونة جديد (وسعر بيع اختياري)، بمخزون 0، دون تعديل الأصل. استدعها أولاً بدون confirmationCode للمعاينة، ثم بالرمز بعد موافقة صاحب المحل.',
+    inputSchema: obj({ productId: str, boxPurchasePrice: { type: 'number' }, sellingPrice: { type: 'number' }, confirmationCode: str }, ['productId', 'boxPurchasePrice']), annotations: write, run: duplicateProduct },
   { name: 'save_inventory_counts', description: 'تسجيل العدد الفعلي (بالقطع، مجموع الصنف) في مسودة الجرد. لا يغير المخزون.',
     inputSchema: obj({ counts: { type: 'array', items: obj({ productId: str, counted: { type: 'number' } }, ['productId', 'counted']) } }, ['counts']), annotations: write, run: saveCounts },
 ];
@@ -470,7 +527,7 @@ export default async function handler(req: any, res: any) {
     return reply({
       protocolVersion: params?.protocolVersion || '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'makhzouni', version: '2.0.0' },
+      serverInfo: { name: 'makhzouni', version: '2.1.0' },
     });
   }
   if (method === 'ping') return reply({});
