@@ -139,24 +139,51 @@ async function allProducts(): Promise<any[]> {
   return snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((p: any) => !p.isDraft);
 }
 
-async function searchProducts({ query, lowStock }: { query?: string; lowStock?: boolean }) {
-  const q = String(query || '').trim().toLowerCase();
-  let list = (await allProducts()).filter(
-    (p) =>
-      !q ||
-      String(p.name || '').toLowerCase().includes(q) ||
-      p.barcode === q || p.barcode2 === q ||
-      String(p.category || '').toLowerCase().includes(q),
+// قراءة المنتجات المطلوبة فقط بمعرّفاتها
+async function productsById(ids: unknown[]): Promise<Map<string, any>> {
+  const valid = [...new Set(ids)].filter((id): id is string => typeof id === 'string' && !!id && !id.includes('/'));
+  if (!valid.length) return new Map();
+  const ref = userRef();
+  const docs = await ref.firestore.getAll(...valid.map((id) => ref.collection('products').doc(id)));
+  return new Map(
+    docs.filter((d) => d.exists && !d.data()?.isDraft).map((d) => [d.id, { ...d.data(), id: d.id }]),
   );
-  if (lowStock) list = list.filter((p) => clean(p.quantity) <= (p.minQuantity ?? 0));
-  return {
-    matching: list.length,
-    products: list.slice(0, 50).map((p) => ({
-      productId: p.id, name: p.name, barcode: p.barcode, category: p.category,
-      quantity: clean(p.quantity), minQuantity: p.minQuantity, piecesPerBox: p.piecesPerBox,
-      purchasePrice: p.purchasePrice, sellingPrice: p.sellingPrice,
-    })),
+}
+
+// ذاكرة مؤقتة للبحث فقط. الكتابة تقرأ دائماً من القاعدة مباشرة
+const CACHE_MS = 2 * 60 * 1000;
+let productCache: { at: number; list: any[] } | null = null;
+async function cachedProducts(): Promise<any[]> {
+  if (!productCache || Date.now() - productCache.at > CACHE_MS) {
+    productCache = { at: Date.now(), list: await allProducts() };
+  }
+  return productCache.list;
+}
+
+async function searchProducts({ query, queries, lowStock }: { query?: string; queries?: string[]; lowStock?: boolean }) {
+  const products = await cachedProducts();
+  const find = (text: unknown, limit: number) => {
+    const q = String(text || '').trim().toLowerCase();
+    let list = products.filter(
+      (p) =>
+        !q ||
+        String(p.name || '').toLowerCase().includes(q) ||
+        p.barcode === q || p.barcode2 === q ||
+        String(p.category || '').toLowerCase().includes(q),
+    );
+    if (lowStock) list = list.filter((p) => clean(p.quantity) <= (p.minQuantity ?? 0));
+    return {
+      matching: list.length,
+      products: list.slice(0, limit).map((p) => ({
+        productId: p.id, name: p.name, barcode: p.barcode, category: p.category,
+        quantity: clean(p.quantity), minQuantity: p.minQuantity, piecesPerBox: p.piecesPerBox,
+        purchasePrice: p.purchasePrice, sellingPrice: p.sellingPrice,
+      })),
+    };
   };
+  const many = (Array.isArray(queries) ? queries : []).map((s) => String(s).trim()).filter(Boolean).slice(0, 50);
+  if (many.length) return { results: many.map((q) => ({ query: q, ...find(q, 10) })) };
+  return find(query, 50);
 }
 
 // نفس قواعد صفحة "تحليل الفئات والسلع"
@@ -285,7 +312,7 @@ async function addStock({ items, supplierName, withInvoice, confirmationCode }: 
     supplier = found[0];
   }
 
-  const byId = new Map((await allProducts()).map((p) => [p.id, p]));
+  const byId = await productsById(items.map((i: any) => i.productId));
   const lines = items.map((i: any) => {
     const p = byId.get(i.productId);
     if (!p) throw new UserError('منتج غير موجود. ابحث عنه أولاً.');
@@ -353,6 +380,7 @@ async function addStock({ items, supplierName, withInvoice, confirmationCode }: 
     });
   }
   await batch.commit();
+  productCache = null;
   return { saved: true, ...preview };
 }
 
@@ -360,7 +388,7 @@ async function addStock({ items, supplierName, withInvoice, confirmationCode }: 
 const draftRef = () => userRef().collection('mcp_draft').doc('inventory');
 
 async function saveCounts({ counts }: { counts: { productId: string; counted: number }[] }) {
-  const byId = new Map((await allProducts()).map((p) => [p.id, p]));
+  const byId = await productsById((counts || []).map((c) => c.productId));
   const data: Record<string, number> = {};
   const saved = (counts || []).map((c) => {
     const p = byId.get(c.productId);
@@ -406,8 +434,8 @@ const TOOLS = [
     annotations: readOnly,
     run: getReportItems,
   },
-  { name: 'search_products', description: 'المخزون الحالي والأسعار. ابحث بالاسم أو الباركود أو الفئة، أو lowStock للنواقص. يعرض 50 على الأكثر.',
-    inputSchema: obj({ query: str, lowStock: { type: 'boolean' } }), annotations: readOnly, run: searchProducts },
+  { name: 'search_products', description: 'المخزون الحالي والأسعار. ابحث بالاسم أو الباركود أو الفئة، أو lowStock للنواقص. يعرض 50 على الأكثر. عند البحث عن عدة أصناف (فاتورة مثلاً) مرّرها كلها في queries دفعة واحدة (10 نتائج لكل صنف).',
+    inputSchema: obj({ query: str, queries: { type: 'array', items: str }, lowStock: { type: 'boolean' } }), annotations: readOnly, run: searchProducts },
   { name: 'get_category_analysis', description: 'تحليل الفئات والسلع للمخزون الحالي: رأس المال والربح المتوقع وتصنيف السلع.',
     inputSchema: obj({ category: str, type: { type: 'string', enum: ['سلعة ذهبية', 'فرصة مدفونة', 'محرك سيولة', 'تحتاج مراجعة', 'سلعة متوازنة'] } }), annotations: readOnly, run: categoryAnalysis },
   { name: 'get_item_history', description: 'مبيعات صنف في كل الجرود. قارن soldPerDay لأن طول الدورات مختلف.',
