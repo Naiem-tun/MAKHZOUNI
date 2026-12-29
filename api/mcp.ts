@@ -403,6 +403,15 @@ async function duplicateProduct({ productId, boxPurchasePrice, sellingPrice, con
     (p) => (p.piecesPerBox || 1) === perBox && round(p.boxPurchasePrice) === boxPrice && p.sellingPrice === selling,
   );
   if (same) {
+    // إصلاح نسخة سابقة أنشئت عبر الربط دون صورتها
+    if (same.id.startsWith('mcp_copy_')) {
+      const images = userRef().collection('productImages');
+      const [own, src] = await Promise.all([images.doc(same.id).get(), images.doc(source.id).get()]);
+      if (!own.exists && src.exists) {
+        await images.doc(same.id).set(src.data()!);
+        return { saved: false, existingProductId: same.id, note: 'توجد نسخة بنفس السعرين، وأضيفت لها صورة الأصل.' };
+      }
+    }
     return { saved: false, existingProductId: same.id, note: 'توجد نسخة بنفس السعرين. استعملها.' };
   }
 
@@ -424,8 +433,14 @@ async function duplicateProduct({ productId, boxPurchasePrice, sellingPrice, con
 
   const { id: _id, ...data } = source;
   const doc = userRef().collection('products').doc(`mcp_copy_${code}`);
-  await doc.create({
+  // الصورة محفوظة في مستند منفصل بمعرّف المنتج، فتنسخ للمعرّف الجديد
+  const image = await userRef().collection('productImages').doc(source.id).get();
+  const batch = doc.firestore.batch();
+  if (image.exists) batch.set(userRef().collection('productImages').doc(doc.id), image.data()!);
+  batch.create(doc, {
     ...data,
+    hasLocalImage: image.exists,
+    hasCloudImage: image.exists,
     purchasePrice: price,
     boxPurchasePrice: boxPrice,
     ...(data.costPrice !== undefined && { costPrice: price }),
@@ -435,6 +450,7 @@ async function duplicateProduct({ productId, boxPurchasePrice, sellingPrice, con
     createdAt: typeof data.createdAt === 'string' ? new Date().toISOString() : Timestamp.now(),
     updatedAt: FieldValue.serverTimestamp(),
   });
+  await batch.commit();
   productCache = null;
   return { saved: true, productId: doc.id, ...preview };
 }
