@@ -484,6 +484,40 @@ export default function Inventory() {
     });
   }, [groupedProducts, inventoryData, computePriceHikeEvaluation]);
 
+  // مسودة الأعداد المسجلة من Claude: تظهر هنا حتى يستوردها صاحب المحل
+  const [mcpDraft, setMcpDraft] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!user) return;
+    return onSnapshot(
+      doc(db, `users/${user.uid}/mcp_draft/inventory`),
+      (snap) => setMcpDraft(snap.data()?.counts || {}),
+      (err) => console.error('MCP draft listener error:', err)
+    );
+  }, [user]);
+
+  const mcpDraftCount = Object.keys(mcpDraft).length;
+
+  const handleImportDraft = () => {
+    if (!user) return;
+    const apply = () => {
+      setInventoryData(prev => ({ ...prev, ...mcpDraft }));
+      deleteDoc(doc(db, `users/${user.uid}/mcp_draft/inventory`)).catch((err) =>
+        console.error('MCP draft delete failed:', err)
+      );
+      setMcpDraft({});
+      showToast(`تم استيراد ${mcpDraftCount} صنف`, 'success');
+    };
+    const conflicts = Object.keys(mcpDraft).filter(
+      (k) => inventoryData[k] !== undefined && inventoryData[k] !== mcpDraft[k]
+    ).length;
+    if (conflicts > 0) {
+      showConfirm(`${conflicts} صنف عندهم عدد مختلف مدخل باليد. نعوضوه بعدد المسودة؟`, apply);
+    } else {
+      apply();
+    }
+  };
+
   const handleClearInventory = () => {
     if (Object.keys(inventoryData).length === 0 && Object.keys(checkedProducts).length === 0) return;
     showConfirm(t('confirm_clear_quantities'), () => {
@@ -1274,6 +1308,18 @@ export default function Inventory() {
             </button>
           </div>
         </div>
+
+        {mcpDraftCount > 0 && (
+          <button
+            type="button"
+            onClick={handleImportDraft}
+            className="w-full h-11 flex items-center justify-center gap-2 border text-sm font-bold cursor-pointer"
+            style={{ backgroundColor: theme.accent, borderColor: theme.accent, color: theme.accentText }}
+          >
+            <Download size={16} />
+            استيراد المسودة ({mcpDraftCount} صنف)
+          </button>
+        )}
 
         {/* SECTION 01: PROGRESS & INVENTORY KPI STRIP */}
         <section
