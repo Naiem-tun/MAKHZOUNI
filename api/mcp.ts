@@ -476,11 +476,134 @@ async function getDraft() {
   return { counts: (await draftRef().get()).data()?.counts || {} };
 }
 
+// ───────── قراءة كل أقسام التطبيق (قراءة فقط) ─────────
+// لا تعرض كلمات السر والمفاتيح ولا الصور
+const SECRET = /pass|pin|secret|token|apikey|api_key|private|credential|hash|salt|code_?lock|lock_?code/i;
+const sanitize = (v: any): any => {
+  if (v === null || v === undefined) return v;
+  if (typeof v.toDate === 'function') return toDate(v)?.toISOString() ?? null;
+  if (Array.isArray(v)) return v.map(sanitize);
+  if (typeof v === 'object') {
+    return Object.fromEntries(
+      Object.entries(v).filter(([k]) => !SECRET.test(k)).map(([k, x]) => [k, sanitize(x)]),
+    );
+  }
+  if (typeof v === 'string' && (v.startsWith('data:') || v.length > 2000)) return '[محتوى محذوف]';
+  return v;
+};
+
+async function listSections() {
+  const cols = await userRef().listCollections();
+  const sections = await Promise.all(cols.map(async (c) => {
+    const [count, sample] = await Promise.all([c.count().get(), c.limit(1).get()]);
+    return {
+      collection: c.id,
+      documents: count.data().count,
+      fields: Object.keys(sanitize(sample.docs[0]?.data() || {})),
+    };
+  }));
+  return { sections };
+}
+
+async function readSection({ collection, search, offset = 0, limit = 50 }: any) {
+  const name = String(collection || '');
+  const cols = await userRef().listCollections();
+  const col = cols.find((c) => c.id === name);
+  if (!col || name === 'productImages') throw new UserError('قسم غير متاح. استعمل list_sections.');
+  const q = String(search || '').trim().toLowerCase();
+  let docs: any[] = (await col.get()).docs.map((d) => ({ ...sanitize(d.data()), id: d.id }));
+  if (q) docs = docs.filter((d) => JSON.stringify(d).toLowerCase().includes(q));
+  docs.sort((a, b) => time(b.date ?? b.createdAt) - time(a.date ?? a.createdAt)); // الأحدث أولاً
+  const from = Math.max(Number(offset) || 0, 0);
+  const size = Math.min(Math.max(Number(limit) || 50, 1), 100);
+  // حد لحجم الرد: التقارير مثلاً كبيرة
+  const documents: any[] = [];
+  let chars = 0;
+  for (const d of docs.slice(from, from + size)) {
+    chars += JSON.stringify(d).length;
+    if (documents.length && chars > 60000) break;
+    documents.push(d);
+  }
+  const next = from + documents.length;
+  return { matching: docs.length, offset: from, nextOffset: next < docs.length ? next : null, documents };
+}
+
+// دفعات المخزون ومورد كل دفعة
+// تقدير: الكمية المتوفرة تنسب لآخر مشتريات نفس المنتج (الأقدم يباع أولاً)
+async function stockBatches({ name, supplierName }: { name?: string; supplierName?: string }) {
+  const [products, purchasesSnap] = await Promise.all([
+    allProducts(),
+    userRef().collection('purchases').get(),
+  ]);
+  const bought: Record<string, any[]> = {};
+  for (const d of purchasesSnap.docs) {
+    const x = d.data();
+    (bought[x.productId] ||= []).push(x);
+  }
+  for (const list of Object.values(bought)) list.sort((a, b) => time(b.date) - time(a.date));
+
+  const batches: any[] = [];
+  for (const p of products) {
+    let left = clean(p.quantity);
+    if (left <= 0) continue;
+    const perBox = p.piecesPerBox || 1;
+    const add = (pieces: number, x?: any) => batches.push({
+      key: groupKey(p), name: p.name, barcode: p.barcode || p.barcode2 || '',
+      supplier: x?.supplierName || 'غير معروف', date: day(x?.date), pieces: clean(pieces), piecesPerBox: perBox,
+      piecePrice: Number(x?.price ?? p.purchasePrice) || 0,
+      boxPrice: round(x?.boxPrice ?? p.boxPurchasePrice ?? (p.purchasePrice || 0) * perBox),
+      sellingPrice: Number(p.sellingPrice) || 0,
+    });
+    for (const x of bought[p.id] || []) {
+      const take = Math.min(left, Number(x.qtyAdded) || 0);
+      if (take <= 0) continue;
+      add(take, x);
+      left = clean(left - take);
+      if (left <= 0) break;
+    }
+    if (left > 0) add(left);
+  }
+
+  // تفاصيل الدفعات عند تحديد صنف أو مورد
+  if (name || supplierName) {
+    const found = batches
+      .filter((b) => matches(b.supplier, supplierName) && (matches(b.name, name) || b.barcode === name))
+      .sort((a, b) => a.name.localeCompare(b.name) || a.piecePrice - b.piecePrice);
+    return { currency: 'TND', estimated: true, matching: found.length, batches: found.slice(0, 100).map(({ key, ...b }) => b) };
+  }
+
+  // ملخص كل مورد
+  const suppliers: Record<string, any> = {};
+  for (const b of batches) {
+    const s = (suppliers[b.supplier] ||= { supplier: b.supplier, products: new Set(), pieces: 0, capital: 0, expectedProfit: 0 });
+    s.products.add(b.key);
+    s.pieces += b.pieces;
+    s.capital += b.pieces * b.piecePrice;
+    s.expectedProfit += b.pieces * Math.max(0, b.sellingPrice - b.piecePrice);
+  }
+  return {
+    currency: 'TND', estimated: true,
+    suppliers: Object.values(suppliers)
+      .map((s) => ({
+        supplier: s.supplier, products: s.products.size, pieces: round(s.pieces),
+        capital: round(s.capital), expectedProfit: round(s.expectedProfit),
+        marginPct: s.capital > 0 ? round((s.expectedProfit / s.capital) * 100) : 0,
+      }))
+      .sort((a, b) => b.expectedProfit - a.expectedProfit),
+  };
+}
+
 const readOnly = { readOnlyHint: true };
 const write = { readOnlyHint: false };
 const str = { type: 'string' };
 const obj = (properties: object, required: string[] = []) => ({ type: 'object', properties, required });
 const TOOLS = [
+  { name: 'list_sections', description: 'كل أقسام البيانات في التطبيق: اسم القسم وعدد السجلات وأسماء الحقول. ابدأ بها قبل read_section.',
+    inputSchema: { type: 'object', properties: {} }, annotations: readOnly, run: listSections },
+  { name: 'read_section', description: 'قراءة سجلات أي قسم (الأحدث أولاً) مع بحث نصي وتقسيم إلى صفحات عبر nextOffset.',
+    inputSchema: obj({ collection: str, search: str, offset: { type: 'integer' }, limit: { type: 'integer' } }, ['collection']), annotations: readOnly, run: readSection },
+  { name: 'get_stock_batches', description: 'دفعات المخزون الحالي حسب المورد (تقدير من سجل المشتريات). بلا معطيات: رأس المال والربح لكل مورد. مع name أو supplierName: تفاصيل الدفعات وأسعارها.',
+    inputSchema: obj({ name: str, supplierName: str }), annotations: readOnly, run: stockBatches },
   {
     name: 'get_suppliers',
     description: 'مشتريات الموردين في الدورة الحالية. مرّر name لرؤية عمليات مورد معين. هذه مشتريات وليست ديوناً.',
@@ -543,7 +666,7 @@ export default async function handler(req: any, res: any) {
     return reply({
       protocolVersion: params?.protocolVersion || '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'makhzouni', version: '2.1.0' },
+      serverInfo: { name: 'makhzouni', version: '2.2.0' },
     });
   }
   if (method === 'ping') return reply({});
