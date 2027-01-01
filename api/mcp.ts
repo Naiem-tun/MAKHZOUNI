@@ -298,7 +298,7 @@ async function addToShoppingList({ items }: { items: string[] }) {
 }
 
 // ───────── إضافة كمية (شراء) ─────────
-async function addStock({ items, supplierName, withInvoice, confirmationCode }: any) {
+async function addStock({ items, supplierName, withInvoice, tax, taxAsExpense, date, confirmationCode }: any) {
   if (!Array.isArray(items) || !items.length || items.length > 50) throw new UserError('من 1 إلى 50 صنفاً');
   if (new Set(items.map((i) => i.productId)).size !== items.length) throw new UserError('صنف مكرر في الطلب');
   const ref = userRef();
@@ -334,12 +334,27 @@ async function addStock({ items, supplierName, withInvoice, confirmationCode }: 
   });
   const total = round(lines.reduce((s, l) => s + l.amount, 0));
 
+  // الأداءة تتزاد على مبلغ المورد فقط (لا تغيّر سعر الشراء)، وتسجل مصروفاً كما في التطبيق
+  const extraTax = round(tax ?? 0);
+  if (!(extraTax >= 0)) throw new UserError('قيمة الأداءة غير صالحة');
+  if (extraTax > 0 && !supplier) throw new UserError('حدد المورد لتسجيل الأداءة');
+  const asExpense = extraTax > 0 && taxAsExpense !== false;
+  const finalAmount = round(total + extraTax);
+
+  // تاريخ يوم زيارة سابق (YYYY-MM-DD)، وإلا اليوم
+  const today = day(new Date())!;
+  const purchaseDay = date ? String(date) : today;
+  const chosen = new Date(`${purchaseDay}T12:00:00+01:00`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(purchaseDay) || day(chosen) !== purchaseDay || purchaseDay > today) {
+    throw new UserError('تاريخ غير صالح أو في المستقبل');
+  }
+
   // الرمز يتغير إذا تغيرت الطلبية أو المخزون، فلا تتكرر العملية
   const code = createHash('sha256')
-    .update(JSON.stringify([supplier?.id, !!withInvoice, lines.map((l) => [l.p.id, l.boxes, l.pieces, l.price, l.boxPrice, l.p.quantity])]))
+    .update(JSON.stringify([supplier?.id, !!withInvoice, extraTax, asExpense, purchaseDay, lines.map((l) => [l.p.id, l.boxes, l.pieces, l.price, l.boxPrice, l.p.quantity])]))
     .digest('hex').slice(0, 16);
   const preview = {
-    supplier: supplier?.name || null, withInvoice: !!withInvoice, total,
+    date: purchaseDay, supplier: supplier?.name || null, withInvoice: !!withInvoice, total, tax: extraTax, finalAmount, taxRecordedAsExpense: asExpense,
     lines: lines.map((l) => ({
       name: l.p.name, boxes: l.boxes, pieces: l.pieces, addedPieces: l.qty,
       piecePrice: l.price, previousPrice: l.previous, boxPurchasePrice: l.boxPrice,
@@ -353,7 +368,7 @@ async function addStock({ items, supplierName, withInvoice, confirmationCode }: 
 
   const db = ref.firestore;
   const batch = db.batch();
-  const now = Timestamp.now();
+  const now = purchaseDay === today ? Timestamp.now() : Timestamp.fromDate(chosen);
   lines.forEach((l, n) => {
     batch.create(ref.collection('purchases').doc(`mcp_${code}_${n}`), {
       productId: l.p.id, productName: l.p.name, barcode: l.p.barcode || l.p.barcode2 || '',
@@ -376,14 +391,20 @@ async function addStock({ items, supplierName, withInvoice, confirmationCode }: 
   }
   if (supplier) {
     batch.create(ref.collection('supplierTransactions').doc(`mcp_${code}`), {
-      supplierId: supplier.id, amount: total, date: now, note: 'إضافة عبر Claude',
+      supplierId: supplier.id, amount: finalAmount, date: now, note: 'إضافة عبر Claude',
       withInvoice: !!withInvoice, archived: false,
       createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     });
   }
+  if (supplier && asExpense) {
+    batch.create(ref.collection('expenses').doc(`mcp_${code}`), {
+      description: `TVA (${supplier.name})`, amount: extraTax, category: 'ضرائب ورسوم',
+      date: now, audited: false,
+    });
+  }
   await batch.commit();
   productCache = null;
-  return { saved: true, ...preview };
+  return { saved: true, recordId: `mcp_${code}`, ...preview };
 }
 
 // ───────── نسخة جديدة من منتج بسعر جديد ─────────
@@ -593,6 +614,207 @@ async function stockBatches({ name, supplierName }: { name?: string; supplierNam
   };
 }
 
+// ───────── تسجيلات إضافية (معاينة ثم رمز تأكيد) ─────────
+async function confirmed(state: any, confirmationCode: string | undefined, preview: any, apply: (batch: any, id: string) => void) {
+  const code = createHash('sha256').update(JSON.stringify(state)).digest('hex').slice(0, 16);
+  if (confirmationCode !== code) {
+    return { saved: false, preview, confirmationCode: code, next: 'اعرض المعاينة على صاحب المحل. لا تنفذ إلا بعد موافقته الصريحة.' };
+  }
+  const batch = userRef().firestore.batch();
+  apply(batch, `mcp_${code}`);
+  await batch.commit();
+  productCache = null;
+  return { saved: true, recordId: `mcp_${code}`, ...preview };
+}
+
+const text = (v: any) => String(v ?? '').trim();
+const positive = (v: any, label: string) => {
+  const n = round(v);
+  if (!(n > 0)) throw new UserError(`${label} غير صالح`);
+  return n;
+};
+const allDocs = async (name: string): Promise<any[]> =>
+  (await userRef().collection(name).get()).docs.map((d) => ({ ...d.data(), id: d.id }));
+const oneProduct = async (id: string) => {
+  const p = (await productsById([id])).get(id);
+  if (!p) throw new UserError('منتج غير موجود. ابحث عنه أولاً.');
+  return p;
+};
+
+async function addExpense({ description, amount, category, personal, confirmationCode }: any) {
+  const value = positive(amount, 'المبلغ');
+  const desc = text(description);
+  if (!desc) throw new UserError('وصف المصروف مطلوب');
+  const cat = text(category) || 'عام';
+  const name = personal ? 'personal_expenses' : 'expenses';
+  const today = day(new Date());
+  // عدد المصاريف المطابقة اليوم يدخل في الرمز حتى لا تتكرر العملية عند الإعادة
+  const same = (await allDocs(name)).filter((e) => e.description === desc && e.amount === value && day(e.date) === today).length;
+  const preview = { description: desc, amount: value, category: personal ? 'شخصي' : cat, sameAlreadyRecordedToday: same };
+  return confirmed([name, desc, value, cat, today, same], confirmationCode, preview, (batch, id) => {
+    const now = Timestamp.now();
+    batch.create(userRef().collection(name).doc(id), personal
+      ? { description: desc, amount: value, date: now, createdAt: now, archived: false }
+      : { description: desc, amount: value, category: cat, date: now, audited: false });
+  });
+}
+
+async function recordDebt({ customerName, amount, kind, type, note, newCustomer, confirmationCode }: any) {
+  const value = positive(amount, 'المبلغ');
+  const name = text(customerName);
+  if (!name) throw new UserError('اسم الحريف مطلوب');
+  if (kind !== 'debt' && kind !== 'payment') throw new UserError('حدد: دين أم خلاص');
+  const side = type === 'payable' ? 'payable' : 'receivable';
+  const debts = (await allDocs('debts')).filter((d) => (d.type || 'receivable') === side);
+  const exact = debts.filter((d) => text(d.customerName).toLowerCase() === name.toLowerCase());
+  const found = exact.length ? exact : debts.filter((d) => matches(d.customerName, name));
+  if (newCustomer && (exact.length || kind !== 'debt')) throw new UserError('الاسم موجود، أو لا يمكن بدء حريف جديد بخلاص');
+  if (!newCustomer && found.length !== 1) {
+    throw new UserError(`حدد الاسم بدقة: ${found.map((d) => d.customerName).join('، ') || 'غير موجود (newCustomer لحريف جديد)'}`);
+  }
+  const debt = newCustomer ? null : found[0];
+  const before = round(debt?.totalAmount || 0);
+  if (kind === 'payment' && value > before) throw new UserError(`الخلاص أكبر من الدين (${before})`);
+  const after = round(kind === 'debt' ? before + value : before - value);
+  const preview = { customer: debt?.customerName || name, type: side, kind, amount: value, before, after, newCustomer: !debt };
+  return confirmed(['debt', debt?.id, name, side, kind, value, before, (debt?.history || []).length], confirmationCode, preview, (batch, id) => {
+    const entry = { amount: value, date: new Date().toISOString(), note: text(note) };
+    batch.set(userRef().collection('debts').doc(debt?.id || id), {
+      ...(debt ? {} : { customerName: name, phone: '', type: side, payments: [] }),
+      totalAmount: after, status: after <= 0 ? 'paid' : 'unpaid',
+      history: [...(debt?.history || []), { type: kind, ...entry }],
+      ...(kind === 'payment' ? { payments: [...(debt?.payments || []), entry] } : {}),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+  });
+}
+
+async function recordDamage({ productId, pieces, reason, confirmationCode }: any) {
+  const p = await oneProduct(productId);
+  const qty = clean(Number(pieces) || 0);
+  const stock = clean(p.quantity);
+  if (!(qty > 0) || qty > stock) throw new UserError(`كمية غير صالحة (المخزون ${stock})`);
+  const cost = Number(p.purchasePrice || p.costPrice || 0);
+  const preview = { name: p.name, pieces: qty, loss: round(cost * qty), stockBefore: stock, stockAfter: clean(stock - qty) };
+  return confirmed(['damage', p.id, qty, stock], confirmationCode, preview, (batch, id) => {
+    batch.update(userRef().collection('products').doc(p.id), {
+      quantity: preview.stockAfter, posQuantity: preview.stockAfter, updatedAt: FieldValue.serverTimestamp(),
+    });
+    batch.create(userRef().collection('damage_logs').doc(id), {
+      productId: p.id, productName: p.name, barcode: p.barcode || p.barcode2 || '', quantity: qty,
+      unitCost: cost, totalLoss: preview.loss, date: Timestamp.now(), audited: false, reason: text(reason),
+    });
+  });
+}
+
+async function addSupplier({ name, phone, typeOfGoods, visitDays, confirmationCode }: any) {
+  const n = text(name);
+  if (!n) throw new UserError('اسم المورد مطلوب');
+  if ((await allDocs('suppliers')).some((x) => text(x.name).toLowerCase() === n.toLowerCase())) throw new UserError('المورد موجود');
+  const days = (Array.isArray(visitDays) ? visitDays : []).map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+  const preview = { name: n, phone: text(phone), typeOfGoods: text(typeOfGoods), visitDays: days };
+  return confirmed(['supplier', preview], confirmationCode, preview, (batch, id) => {
+    batch.create(userRef().collection('suppliers').doc(id), { ...preview, transactionCount: 0, updatedAt: FieldValue.serverTimestamp() });
+  });
+}
+
+async function addProduct({ name, category, piecesPerBox, boxPurchasePrice, sellingPrice, barcode, confirmationCode }: any) {
+  const n = text(name);
+  const cat = text(category);
+  if (!n || !cat) throw new UserError('اسم المنتج والفئة مطلوبان');
+  const perBox = Number(piecesPerBox) || 1;
+  const boxPrice = positive(boxPurchasePrice, 'سعر شراء الكرتونة');
+  const price = round(boxPrice / perBox);
+  const selling = positive(sellingPrice, 'سعر البيع');
+  if (selling <= price) throw new UserError('يجب أن يكون سعر البيع أكبر من سعر الشراء');
+  const code = text(barcode);
+  const dup = (await allProducts()).find((p) =>
+    text(p.name).toLowerCase() === n.toLowerCase() || (code && (p.barcode === code || p.barcode2 === code)));
+  if (dup) throw new UserError(`المنتج موجود: ${dup.name}. استعمل duplicate_product لسعر جديد.`);
+  const preview = { name: n, category: cat, piecesPerBox: perBox, boxPurchasePrice: boxPrice, purchasePrice: price, sellingPrice: selling, barcode: code, stock: 0 };
+  return confirmed(['product', preview], confirmationCode, preview, (batch, id) => {
+    batch.create(userRef().collection('products').doc(id), {
+      name: n, category: cat, piecesPerBox: perBox, boxPurchasePrice: boxPrice, purchasePrice: price,
+      sellingPrice: selling, barcode: code, quantity: 0, posQuantity: 0, minQuantity: 0,
+      hasLocalImage: false, hasCloudImage: false,
+      createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+}
+
+async function setSellingPrice({ productId, sellingPrice, confirmationCode }: any) {
+  const p = await oneProduct(productId);
+  const selling = positive(sellingPrice, 'سعر البيع');
+  if (selling <= Number(p.purchasePrice || 0)) throw new UserError('يجب أن يكون سعر البيع أكبر من سعر الشراء');
+  const preview = { name: p.name, purchasePrice: p.purchasePrice, stock: p.quantity, from: p.sellingPrice, to: selling };
+  return confirmed(['price', p.id, p.sellingPrice, selling], confirmationCode, preview, (batch) => {
+    batch.update(userRef().collection('products').doc(p.id), { sellingPrice: selling, updatedAt: FieldValue.serverTimestamp() });
+  });
+}
+
+// إلغاء ما سُجل عبر Claude فقط: شراء أو مصروف أو تالف
+async function undoRecord({ recordId, confirmationCode }: any) {
+  const id = text(recordId);
+  if (!/^mcp_[0-9a-f]{16}$/.test(id)) throw new UserError('يمكن إلغاء ما سجله Claude فقط');
+  const ref = userRef();
+  const lastReport = Math.max(0, ...(await allDocs('reports')).map((r) => time(r.date)));
+  const locked = () => new UserError('دخلت العملية في جرد. صححها من التطبيق.');
+
+  const purchases = (await allDocs('purchases')).filter((x) => x.id.startsWith(`${id}_`));
+  if (purchases.length) {
+    if (purchases.some((x) => time(x.date) <= lastReport)) throw locked();
+    const byId = await productsById(purchases.map((x) => x.productId));
+    for (const x of purchases) {
+      if (clean(byId.get(x.productId)?.quantity) < x.qtyAdded) throw new UserError(`المخزون أقل من الكمية: ${x.productName}`);
+    }
+    const preview = { undo: 'شراء', lines: purchases.map((x) => ({ name: x.productName, removedPieces: x.qtyAdded, amount: x.amount })) };
+    return confirmed(['undo', id], confirmationCode, preview, (batch) => {
+      let impact = 0;
+      for (const x of purchases) {
+        const p = byId.get(x.productId)!;
+        // سعر الشراء يرجع فقط إذا لم يتغير بعد هذه العملية
+        const restore = x.previousPrice && round(p.purchasePrice) === x.price && x.previousPrice !== x.price;
+        batch.update(ref.collection('products').doc(x.productId), {
+          quantity: FieldValue.increment(-x.qtyAdded),
+          posQuantity: clean(clean(p.posQuantity ?? p.quantity) - x.qtyAdded),
+          ...(restore ? { purchasePrice: x.previousPrice, boxPurchasePrice: round(x.previousPrice * (p.piecesPerBox || 1)) } : {}),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        batch.delete(ref.collection('purchases').doc(x.id));
+        impact += x.priceHikeImpact || 0;
+      }
+      if (impact > 0) {
+        batch.set(ref.collection('active_stats').doc('price_hike_since_last_jard'),
+          { currentAmount: FieldValue.increment(-round(impact)) }, { merge: true });
+      }
+      batch.delete(ref.collection('supplierTransactions').doc(id));
+      batch.delete(ref.collection('expenses').doc(id));
+    });
+  }
+
+  for (const name of ['expenses', 'personal_expenses', 'damage_logs']) {
+    const x = (await allDocs(name)).find((d) => d.id === id);
+    if (!x) continue;
+    if (x.audited || x.archived || time(x.date) <= lastReport) throw locked();
+    const p = name === 'damage_logs' ? await oneProduct(x.productId) : null;
+    const preview = { undo: name, description: x.description || x.productName, amount: x.amount ?? x.totalLoss };
+    return confirmed(['undo', id], confirmationCode, preview, (batch) => {
+      if (p) {
+        batch.update(ref.collection('products').doc(p.id), {
+          quantity: FieldValue.increment(x.quantity),
+          posQuantity: clean(clean(p.posQuantity ?? p.quantity) + x.quantity),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      batch.delete(ref.collection(name).doc(id));
+    });
+  }
+  throw new UserError('العملية غير موجودة أو لا يمكن إلغاؤها هنا');
+}
+
+const num = { type: 'number' };
+const bool = { type: 'boolean' };
+
 const readOnly = { readOnlyHint: true };
 const write = { readOnlyHint: false };
 const str = { type: 'string' };
@@ -640,9 +862,26 @@ const TOOLS = [
   { name: 'get_inventory_draft', description: 'أعداد مسودة الجرد التي لم تُستورد بعد.', inputSchema: obj({}), annotations: readOnly, run: getDraft },
   { name: 'add_to_shopping_list', description: 'إضافة أصناف إلى قائمة المشتريات بعد طلب صاحب المحل.',
     inputSchema: obj({ items: { type: 'array', items: str } }, ['items']), annotations: write, run: addToShoppingList },
+  { name: 'add_expense', description: 'تسجيل مصروف للمحل، أو شخصي (personal). معاينة ثم رمز تأكيد.',
+    inputSchema: obj({ description: str, amount: num, category: { type: 'string', enum: ['عام', 'فواتير', 'كراء', 'سلع', 'أخرى'] }, personal: bool, confirmationCode: str }, ['description', 'amount']), annotations: write, run: addExpense },
+  { name: 'record_debt', description: 'دين جديد (debt) أو خلاص (payment). type: receivable دين لنا، payable دين علينا. معاينة ثم رمز.',
+    inputSchema: obj({ customerName: str, amount: num, kind: { type: 'string', enum: ['debt', 'payment'] }, type: { type: 'string', enum: ['receivable', 'payable'] }, note: str, newCustomer: bool, confirmationCode: str }, ['customerName', 'amount', 'kind']), annotations: write, run: recordDebt },
+  { name: 'record_damage', description: 'تسجيل تالف بالقطع وخصمه من المخزون. معاينة ثم رمز.',
+    inputSchema: obj({ productId: str, pieces: num, reason: str, confirmationCode: str }, ['productId', 'pieces']), annotations: write, run: recordDamage },
+  { name: 'add_supplier', description: 'مورد جديد. visitDays من 0 (الأحد) إلى 6. معاينة ثم رمز.',
+    inputSchema: obj({ name: str, phone: str, typeOfGoods: str, visitDays: { type: 'array', items: { type: 'integer' } }, confirmationCode: str }, ['name']), annotations: write, run: addSupplier },
+  { name: 'add_product', description: 'منتج جديد بمخزون 0 (الكمية تضاف بعدها بـ add_stock). لا تخمن الأسعار. معاينة ثم رمز.',
+    inputSchema: obj({ name: str, category: str, piecesPerBox: num, boxPurchasePrice: num, sellingPrice: num, barcode: str, confirmationCode: str }, ['name', 'category', 'boxPurchasePrice', 'sellingPrice']), annotations: write, run: addProduct },
+  { name: 'set_selling_price', description: 'تغيير سعر بيع نسخة منتج، فقط إذا طلب صاحب المحل ذلك صراحة. معاينة ثم رمز.',
+    inputSchema: obj({ productId: str, sellingPrice: num, confirmationCode: str }, ['productId', 'sellingPrice']), annotations: write, run: setSellingPrice },
+  { name: 'undo_record', description: 'إلغاء شراء أو مصروف أو تالف سجله Claude (recordId). معاينة ثم رمز.',
+    inputSchema: obj({ recordId: str, confirmationCode: str }, ['recordId']), annotations: write, run: undoRecord },
   { name: 'add_stock', description: 'تسجيل شراء: إضافة كمية لمنتجات موجودة. استدعها أولاً بدون confirmationCode للمعاينة، ثم بالرمز بعد موافقة صاحب المحل. اسأله عن المورد والسعر والفاتورة ولا تخمن.',
     inputSchema: obj({ items: { type: 'array', items: obj({ productId: str, boxes: { type: 'number' }, pieces: { type: 'number' }, piecePrice: { type: 'number' } }, ['productId']) },
-      supplierName: str, withInvoice: { type: 'boolean' }, confirmationCode: str }, ['items']), annotations: write, run: addStock },
+      supplierName: str, withInvoice: { type: 'boolean' },
+      tax: { type: 'number', description: 'أداءة أو ضريبة الفاتورة بالدينار' }, taxAsExpense: { type: 'boolean', description: 'تسجيل الأداءة مصروفاً (افتراضياً نعم)' },
+      date: { type: 'string', description: 'تاريخ الزيارة YYYY-MM-DD، اتركه فارغاً لليوم' },
+      confirmationCode: str }, ['items']), annotations: write, run: addStock },
   { name: 'duplicate_product', description: 'إنشاء نسخة جديدة من منتج بسعر شراء كرتونة جديد (وسعر بيع اختياري)، بمخزون 0، دون تعديل الأصل. استدعها أولاً بدون confirmationCode للمعاينة، ثم بالرمز بعد موافقة صاحب المحل.',
     inputSchema: obj({ productId: str, boxPurchasePrice: { type: 'number' }, sellingPrice: { type: 'number' }, confirmationCode: str }, ['productId', 'boxPurchasePrice']), annotations: write, run: duplicateProduct },
   { name: 'save_inventory_counts', description: 'تسجيل العدد الفعلي (بالقطع، مجموع الصنف) في مسودة الجرد. لا يغير المخزون.',
@@ -666,7 +905,7 @@ export default async function handler(req: any, res: any) {
     return reply({
       protocolVersion: params?.protocolVersion || '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'makhzouni', version: '2.2.0' },
+      serverInfo: { name: 'makhzouni', version: '2.5.0' },
     });
   }
   if (method === 'ping') return reply({});
